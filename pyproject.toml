@@ -49,7 +49,8 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 timeout = 60
-addopts = "-m 'unit or property' --strict-markers"
+addopts = "-m 'unit or property' --strict-markers --import-mode=importlib"
+pythonpath = ["tests"]
 markers = [
     "unit: fast, needs nothing outside the repo",
     "property: random inputs and random histories",
