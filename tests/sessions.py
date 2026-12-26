@@ -76,10 +76,10 @@ class StubCore:
 
 
 class Gateway:
-    """A session manager with a stub core. Use it with `async with`."""
+    """A session manager with a stub core, or a real one. Use it with `async with`."""
 
-    def __init__(self, folder, domain, neighbors, *, ca="ca", find=find, **settings):
-        self.core = StubCore()
+    def __init__(self, folder, domain, neighbors, *, core=None, ca="ca", find=find, **settings):
+        self.core = core or StubCore()
         self.log = io.StringIO()
         self.manager = SessionManager(
             ManagerConfig(

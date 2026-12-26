@@ -163,7 +163,7 @@ def test_scale():
     seconds = time.process_time() - began
     assert all(network[NOC].best_exact(name).via == EAST for name in names)
     assert seconds < 10
-    print(f"1000 capabilities, 2 origins, 4 gateways: {updates} updates, {seconds:.1f} s CPU")
+    print(f"1000 capabilities, 2 origins, 4 gateways: {updates:,} updates, {seconds:.1f} s CPU")
 
 
 if __name__ == "__main__":  # the event logs of some seeds, for the test above
