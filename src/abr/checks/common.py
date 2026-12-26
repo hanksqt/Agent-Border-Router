@@ -41,8 +41,8 @@ def pytest(*selection: str) -> str:
     )
     if done.returncode != 0 or not find(_PASSED, done.stdout):
         last = (done.stdout.strip() or done.stderr.strip()).splitlines()[-1]
-        failed = find(r"^(?:FAILED|ERROR) (.+)", done.stdout)
-        raise AssertionError(failed or f"pytest {' '.join(selection)}: {last}")
+        why = find(r"^E +(.+)", done.stdout) or last
+        raise AssertionError(f"pytest {' '.join(selection)}: {why}")
     return done.stdout
 
 
