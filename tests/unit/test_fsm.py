@@ -342,6 +342,10 @@ def test_t18_a_write_that_makes_progress_is_not_stuck(clock):
         fsm.received(Keepalive())
         fsm.tick()
         fsm.sent()
+    for _ in range(9):  # nothing more to write
+        clock.now += 0.9
+        fsm.received(Keepalive())
+        fsm.tick()
     assert fsm.state is State.ESTABLISHED
 
 
