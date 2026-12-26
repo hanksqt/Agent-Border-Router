@@ -8,17 +8,12 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 from abr import ROOT
-from abr.checks.common import find, passed, pytest
+from abr.checks.common import find, names, passed, pytest
 from abr.checks.report import Check
 from abr.core.reasons import Reason
 
 RANDOM = "tests/property/test_core_random.py"
 RUNS, PROCESSES = 1500, 8
-
-
-def names(file: str) -> list[str]:
-    """The names of all tests in a file, one per case. Raises if one of them fails."""
-    return re.findall(r"^PASSED \S+?::(\w+)", pytest("-rA", file), re.M)
 
 
 def reasons() -> tuple[bool, str]:

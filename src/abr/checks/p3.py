@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
-from functools import cache
 
 from abr import ROOT
-from abr.checks.common import PROBLEMS, find, passed, pytest, side_by_side, tshark
+from abr.checks.common import PROBLEMS, local_tests, passed, pytest, tshark
 from abr.checks.report import Check
 
 CAPTURE = ROOT / "tests/golden/abrp-tls.pcapng"
@@ -20,24 +18,7 @@ def table() -> tuple[bool, str]:
     return rows == tested, f"{len(rows & tested)} of {len(rows)} rows of Section 3.11 tested"
 
 
-@cache
-def _local() -> dict[str, str | AssertionError]:
-    return side_by_side("-m", "local", "tests/local")
-
-
-def shown(file: str, test: str, detail: str, runs: int = 1) -> Callable[[], tuple[bool, str]]:
-    """A check that one test proves. It also needs every other test of the same file to pass."""
-
-    def check() -> tuple[bool, str]:
-        results = {node: result for node, result in _local().items() if f"/{file}.py::" in node}
-        for result in results.values():
-            if isinstance(result, AssertionError):
-                raise result
-        output = [str(text) for node, text in results.items() if re.search(rf"::{test}\b", node)]
-        seconds = find(r" after ([\d.]+) s", "\n".join(output))
-        return len(output) == runs, detail.format(seconds)
-
-    return check
+shown = local_tests("test_session", "test_tls", "test_timers")
 
 
 def dissector() -> tuple[bool, str]:

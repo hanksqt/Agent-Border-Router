@@ -10,7 +10,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -51,22 +53,55 @@ def passed(*selection: str) -> int:
     return int(find(_PASSED, pytest(*selection)))
 
 
-def side_by_side(*selection: str) -> dict[str, str | AssertionError]:
-    """Runs every selected test in a process of its own, eight at a time, because they mostly wait.
+@cache
+def names(file: str) -> list[str]:
+    """The names of all tests in a file, one per case. Raises if one of them fails."""
+    return re.findall(r"^PASSED \S+?::(\w+)", pytest("-rA", file), re.M)
 
-    Gives what each test printed, or how it failed.
+
+type Verdict = Callable[[], tuple[bool, str]]
+
+
+def local_tests(*files: str) -> Callable[..., Verdict]:
+    """Makes checks out of files in tests/local.
+
+    Every test there runs once, in a process of its own, eight at a time, because they mostly wait.
     """
-    listed = sh(sys.executable, "-m", "pytest", "--collect-only", "-q", *selection)
-    nodes = [line for line in listed.splitlines() if "::" in line]
 
     def run(node: str) -> str | AssertionError:
         try:
-            return pytest("-rP", *selection[:-1], node)
+            return pytest("-rP", "-m", "local", node)
         except AssertionError as error:
             return error
 
-    with ThreadPoolExecutor(8) as pool:
-        return dict(zip(nodes, pool.map(run, nodes), strict=True))
+    @cache
+    def results() -> dict[str, str | AssertionError]:
+        """What each test printed, or how it failed."""
+        paths = [f"tests/local/{file}.py" for file in files]
+        listed = sh(sys.executable, "-m", "pytest", "--collect-only", "-q", "-m", "local", *paths)
+        nodes = [line for line in listed.splitlines() if "::" in line]
+        with ThreadPoolExecutor(8) as pool:
+            return dict(zip(nodes, pool.map(run, nodes), strict=True))
+
+    def shown(
+        file: str, test: str, detail: str, runs: int = 1, also: Sequence[str] = ()
+    ) -> Verdict:
+        """A check that one test proves. It needs all tests of its file and of these others."""
+
+        def check() -> tuple[bool, str]:
+            output = []
+            for node, result in results().items():
+                if Path(node.partition("::")[0]).stem in (file, *also):
+                    if isinstance(result, AssertionError):
+                        raise result
+                    if re.search(rf"/{file}\.py::{test}\b", node):
+                        output.append(result)
+            seconds = find(r" after ([\d.]+) s", "\n".join(output))
+            return len(output) == runs, detail.format(seconds)
+
+        return check
+
+    return shown
 
 
 PROBLEMS = "abrp.malformed || _ws.malformed || _ws.lua.error"  # a TShark filter
