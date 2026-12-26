@@ -2293,20 +2293,20 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
    3. Close other programs on Windows. In AI-Fabric-Bench a game in the background ruined almost a third of the runs.
    4. Never tune code toward a number in this file. A gap is a finding, write it down.
    5. D3 depends on TCP's retry times, which double every time. After a cut of 14 s the next attempt came 26 s after the request. If nothing arrives late in the run without the limit, observe longer before you call it safe.
-   6. Let the event loop breathe during C1. After every 50 routes give up one turn, or keepalives come late and sessions drop.
+   6. Let the event loop breathe during C1, or keepalives come late and sessions drop. The session manager gives up its turn after every message.
    7. Label the two baselines as emulated. They stand for a fixed URL and a cached directory, they are not measurements of a product.
-6. **Check:** `make check-p10`
+6. **Check:** `make check-p10`. It runs nothing itself, because 5 runs of everything take more than an hour. It judges the runs that `REPORT.md` is made of, each by the limits of its scenario, and shows medians, with the lowest and the highest in brackets if they differ. After a change of the code it fails until all scenarios have run again (7.6, rule 21).
    ```
-   PASS B1: <180> of <180> requests after t0 failed
+   PASS B1: <838> of <900> requests failed, and 0 were answered after the first of them
    PASS B2: outage <27> s (limit 32), <540> failed
    PASS D1.naive: <10> changes executed twice (need at least 1)
    PASS D1.abrp: 0 executed twice, <10> outcome unknown (rate x task time = 10, limit 20)
    PASS D2: <10> of <10> unknown outcomes settled, 0 executed twice
-   PASS D3.no_limit: <2> abandoned requests ran <26> s after they were sent (need at least 1)
+   PASS D3.no_limit: <2> abandoned requests ran, the last one <26> s after it was sent (need at least 1)
    PASS D3.abrp: 0 ran late, <2> refused as TOO_LATE
-   PASS C1: 1000 capabilities at gw-noc after <1.9> s (limit 30), gw-hub uses <56> MiB, refresh costs <3.7> percent of a core, no session lost
+   PASS C1: 1000 capabilities at gw-noc after <1.9> s (limit 30), gw-hub uses <56> MiB, refresh costs <3.7> percent of a core, 0 sessions lost
    PASS C2: straight <3.2> ms, two gateways <6.4> ms, three gateways <7.8> ms (median)
-   PASS report.runs: every scenario has 5 valid runs of the current code
+   PASS report.runs: every scenario has <5> valid runs of the current code or more, <290> runs of <58> scenarios
    PASS report.source: every number in REPORT.md and the README table comes from runs/
    check-p10: PASS (11/11)
    ```

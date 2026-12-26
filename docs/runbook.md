@@ -126,6 +126,27 @@ make scenarios BACKEND=clab GROUP=attacks N=1
 
 A gateway outside the lab cannot do any of this. It refuses a file with a `lab` section unless `ABR_LAB=1` is in its environment.
 
+## Compare with no routing
+
+```
+uv run abr lab scenario B0 B1 B2 --backend clab
+```
+
+agent-east is killed each time, and the requests go on for 45 seconds. B0 is ABRP. In B1 gw-noc always uses east, and in B2 it keeps a list of providers for 30 seconds. For B1 and B2 all sessions are closed and all gateways are switched to a fixed table. Afterwards everything is as it was.
+
+## Write the report
+
+Commit first, because a run with changes that are not in a commit does not count. Then leave the computer alone:
+
+```
+make scenarios BACKEND=clab GROUP=faults N=5
+make scenarios BACKEND=clab GROUP=attacks N=5
+make scenarios BACKEND=clab GROUP=baselines N=5
+make report
+```
+
+`make report` writes `REPORT.md`, the chart and two parts of the README. If a scenario has fewer than 5 runs with the code of now, it says which one and writes nothing. `uv run abr lab report --check` only compares.
+
 ## Take an agent out of service
 
 Drain it first. The gateway withdraws what the agent offers, and requests that are already on their way are still served.

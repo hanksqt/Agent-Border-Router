@@ -99,6 +99,8 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D86 | The report counts every run of the code of now, also one that missed a limit | The newest five, or five good ones | Whoever may choose the runs can repeat them until the numbers look good. A run counts or it does not, and what decides is the code, the parameters and whether the lab was healthy, never the result |
 | D87 | `REPORT.md` names its first and its last run, and a check takes only the runs between them | All that are in `runs/` | `make check-all` and every demo write more runs. The report would be wrong after each of them |
 | D88 | The report writes its chart itself, as SVG text | matplotlib | One picture with three lines needs no new dependency. The same runs give the same file, so a check can compare it |
+| D89 | `make check-p10` judges the runs in the report and starts none | Run B1 to C2 again in every check | The report needs 5 runs of everything anyway, and that takes more than an hour. A run says which code it belongs to, so an old one cannot pass for a new one |
+| D90 | A list as a lab switch is JSON: `'providers=["west.example"]'` | `providers=[west.example]`, as Section 4.15 had it | All other values are JSON or a plain word. A second way to write a list would need a parser of its own |
 
 ## Measured in Phase 8
 
