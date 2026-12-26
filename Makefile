@@ -2,8 +2,8 @@ UV ?= uv
 
 .DEFAULT_GOAL := help
 .PHONY: help setup tools tools-coredns tools-tla tools-tck lint test test-dissector tla tla-full \
-	planted-bugs lab-gen image lab-up lab-down capture local-up local-down scenarios report clean \
-	check-all
+	planted-bugs lab-gen image lab-up lab-down capture local-up local-down scenarios report \
+	brain-eval clean check-all
 
 help: ## show this list
 	@grep -hE '^[a-zA-Z0-9%-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 18
@@ -63,6 +63,10 @@ scenarios: ## break the lab under load and measure, for example BACKEND=local GR
 
 report: ## REPORT.md, its chart and the results in the README, all from runs/
 	@$(UV) run abr lab report
+
+BRAIN ?= scripted
+brain-eval: ## 20 tickets for the ticket brain, BRAIN=claude asks Claude three times and needs a key
+	@$(UV) run python -m abr.checks.p11 $(BRAIN)
 
 planted-bugs: ## 8 bugs, each in its own copy of the core: do the tests find them?
 	@$(UV) run python scripts/planted-bugs.py

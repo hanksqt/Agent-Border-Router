@@ -1831,7 +1831,7 @@ All checked on December 25, 2026. Do not upgrade anything while building. If a p
 | `planted-bugs` | Section 7.3 |
 | `tck` | A2A conformance kit through three domains |
 | `interop-dns` | DNS-AID library against our zones |
-| `brain-eval` | The 20 tickets. `BRAIN=claude` needs a key |
+| `brain-eval` | The 20 tickets, `python -m abr.checks.p11 $(BRAIN)`. `BRAIN=claude` needs a key, asks three times and writes the answers into `runs/` |
 | `report` | `abr lab report`: writes `REPORT.md`, its chart and the results in the README from `runs/` |
 | `draft` | Builds the Internet-Draft into `build/draft/` |
 | `check-p%` | `uv run python -m abr.checks p$*` |
@@ -2323,7 +2323,7 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
    2. `ScriptedBrain` with the keyword table. Test that it gets exactly the 13 tickets right that Section 4.14 lists.
    3. `ClaudeBrain` as in the table of Section 4.14, tested with the real SDK and a fake transport: what is sent, right answer, answer outside the list, refusal, token limit, API error.
    4. `abr noc ticket "..."`: shows the choice and the reason, asks for a yes when the capability is not safe, sends the request, prints who answered.
-   5. `make brain-eval BRAIN=claude`: Hank puts the key into `.secrets/anthropic_api_key` himself. Run the 20 tickets three times and record the result per ticket.
+   5. `make brain-eval BRAIN=claude`: Hank puts the key into `.secrets/anthropic_api_key` himself. Run the 20 tickets three times and record the result per ticket in `runs/<time>-brain-claude.json`. The file also has a hash over the prompt, the list and the tickets, so an old result cannot pass for a new one. If a call got no answer, there is no result.
 5. **Watch out for:**
    1. The ticket is data. Put it between marker lines and say so in the system prompt, but rely on the list check in code, not on the prompt.
    2. No sampling parameters, they return HTTP 400 with this API version. So answers can differ between runs. That is why the evaluation runs three times.

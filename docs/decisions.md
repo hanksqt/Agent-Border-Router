@@ -101,6 +101,11 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D88 | The report writes its chart itself, as SVG text | matplotlib | One picture with three lines needs no new dependency. The same runs give the same file, so a check can compare it |
 | D89 | `make check-p10` judges the runs in the report and starts none | Run B1 to C2 again in every check | The report needs 5 runs of everything anyway, and that takes more than an hour. A run says which code it belongs to, so an old one cannot pass for a new one |
 | D90 | A list as a lab switch is JSON: `'providers=["west.example"]'` | `providers=[west.example]`, as Section 4.15 had it | All other values are JSON or a plain word. A second way to write a list would need a parser of its own |
+| D91 | A brain returns one of the offers or nothing, and the base class compares its answer with the list | `choose(ticket, choices) -> str`, as Section 5.2 had it | Then every caller has to compare, and the first one that forgets it sends a ticket to whatever a model wrote |
+| D92 | The tests use the real SDK of Anthropic and replace its transport | A made-up client with `messages.create` | It shows what goes over the wire. I first looked for the key in `x-api-key`, and SDK 2.x sends it as `Authorization: Bearer` |
+| D93 | The key goes only to `api.anthropic.com`, and a key file that others can read is refused | Let the SDK take its settings from the environment | It reads `ANTHROPIC_BASE_URL` and proxy variables even when it gets the key as an argument. Then a variable decides who sees the key |
+| D94 | The evaluation of Claude names a hash over the prompt, the list and the tickets | The commit, like a run of the lab | Every commit would make it old, and asking again costs money. The hash is another one only if one of the three has changed |
+| D95 | The forced tool stays | Structured outputs, which Haiku 5.5 supports too | The comparison with the list in code is needed with both, and the forced tool was planned and tested |
 
 ## Measured in Phase 8
 

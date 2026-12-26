@@ -13,9 +13,11 @@ from stage import task
 from typer.testing import CliRunner
 
 from abr import ROOT, jsonl
+from abr.checks import p11
 from abr.cli import app
 from abr.config import load
 from abr.dataplane.errors import Code, jsonrpc_error
+from abr.noc import brain as brains
 from abr.noc.brain import CATALOG, Catalog, ClaudeBrain, Offer, ScriptedBrain, offered
 
 SPEC = (ROOT / "PROJECT_SPEC.md").read_text().partition("\n### 4.14 ")[2].partition("\n### ")[0]
@@ -469,3 +471,102 @@ def test_the_key_never_shows(gateway, claude, with_key, tmp_path, caplog, monkey
     written = [file for file in tmp_path.rglob("*") if file.is_file() and file != with_key]
     assert written
     assert not any(KEY in file.read_text() for file in written)
+
+
+# make brain-eval
+
+
+@pytest.fixture
+def runs(monkeypatch, tmp_path):
+    monkeypatch.setattr(p11, "RUNS", tmp_path / "runs")
+    return tmp_path / "runs"
+
+
+def test_the_stand_in_is_asked_once_and_leaves_no_file(runs, capsys):
+    assert p11.main(["scripted"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].split() == ["1", f"{APPLY}.srlinux", "right"]
+    assert out[2].split() == ["3", f"{APPLY}.srlinux", "none"]
+    assert out[19].split() == ["20", "none", ISOLATE]
+    assert out[20:] == ["13 of 20 right in 1 run"]
+    assert not runs.exists()
+
+
+def test_claude_is_asked_three_times_and_every_answer_is_kept(
+    claude, with_key, usage, runs, capsys
+):
+    usage.parent.mkdir()
+    jsonl.write(usage, [{"input_tokens": 1_000_000, "output_tokens": 1_000_000}])  # yesterday
+    claude.answer = says("tool_use", picks(reason="Is this file known?", capability=LOOKUP))
+    assert p11.brain_claude() == (None, "not asked yet, make brain-eval BRAIN=claude needs a key")
+    assert p11.main(["claude"]) == 0
+    asked = [json.loads(request.content)["messages"][0]["content"] for request in claude.asked]
+    assert len(asked) == 60
+    assert all(sum(one["ticket"] in text for text in asked) == 3 for one in TICKETS.values())
+
+    [file] = runs.iterdir()
+    assert re.fullmatch(r"\d{8}T\d{6}Z-brain-claude\.json", file.name)
+    record = json.loads(file.read_text())
+    assert record["tickets"]["11"] == {
+        "right": LOOKUP,
+        "answers": [LOOKUP] * 3,
+        "reasons": ["Is this file known?"] * 3,
+    }
+    assert record["usd"] == pytest.approx(0.006702)  # 60 times 812 tokens in and 61 out
+
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].split(maxsplit=2) == ["1", f"{APPLY}.srlinux", ", ".join([LOOKUP] * 3)]
+    assert out[10].split(maxsplit=2) == ["11", LOOKUP, "right, right, right"]
+    summary = f"4 of 20 right in 3 runs, ticket 20 answered {LOOKUP}, 0.01 USD"
+    assert out[20:] == [summary, f"written to {file}"]
+    assert p11.brain_claude() == (None, summary)
+
+
+def test_answers_can_differ_between_the_runs(runs):
+    runs.mkdir()
+    right = {str(number): {"right": "none", "answers": ["none"] * 3} for number in range(1, 20)}
+    last = {"right": "none", "answers": ["none", ISOLATE, "none"]}
+    record = {"version": p11.version(), "tickets": right | {"20": last}, "usd": 0.0149}
+    (runs / "20261226T180000Z-brain-claude.json").write_text(json.dumps(record))
+    said = f"19 to 20 of 20 right in 3 runs, ticket 20 answered none or {ISOLATE}, 0.01 USD"
+    assert p11.brain_claude() == (None, said)
+
+    old = record | {"version": "of another prompt"}
+    (runs / "20261227T180000Z-brain-claude.json").write_text(json.dumps(old))
+    assert p11.brain_claude() == (None, f"{said}, but brain.py or its data have changed since")
+
+
+@pytest.mark.parametrize(
+    ("holder", "name"), [(brains, "__file__"), (brains, "CATALOG"), (p11, "TICKETS")]
+)
+def test_the_version_is_that_of_the_prompt_the_list_and_the_tickets(
+    monkeypatch, tmp_path, holder, name
+):
+    before = p11.version()
+    other = tmp_path / "other"
+    other.write_text("something else")
+    monkeypatch.setattr(holder, name, other)
+    assert p11.version() != before
+
+
+def test_a_call_without_an_answer_is_no_result(claude, with_key, runs, capsys):
+    claude.answer = refuses(401, "authentication_error", "invalid x-api-key")
+    assert p11.main(["claude"]) == 1
+    out, err = capsys.readouterr()
+    assert "60 of 60 calls got no answer" in err
+    assert "invalid x-api-key" in err
+    assert (out, runs.exists()) == ("", False)
+
+
+def test_the_evaluation_needs_the_key_too(claude, key, runs, capsys):
+    assert p11.main(["claude"]) == 2
+    assert ".secrets/" in capsys.readouterr().err
+    assert claude.asked == []
+
+
+def test_a_wrong_name_does_not_ask_claude(claude, with_key, capsys):
+    with pytest.raises(SystemExit) as stop:
+        p11.main(["cluade"])
+    assert stop.value.code == 2
+    assert "invalid choice: 'cluade'" in capsys.readouterr().err
+    assert claude.asked == []

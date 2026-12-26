@@ -79,6 +79,8 @@ Keyword rules read the ticket. With `--brain claude` Claude Haiku does, and that
 
 Paste the key, press Enter and then Ctrl-D.
 
+`make brain-eval` gives the 20 test tickets to the keyword rules. `make brain-eval BRAIN=claude` gives them to Claude three times and keeps the answers in `runs/`. The tokens of every call are in `run/usage.jsonl`.
+
 ## Break and heal
 
 ```
