@@ -1,0 +1,131 @@
+"""What a gateway reads in A2A's JSON. The octets themselves are passed on unchanged.
+
+The agent reads the same octets with a parser of its own, so everything here is strict: what two
+parsers could read in two ways is refused. Otherwise a client could show us one task and the agent
+another.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any
+
+from abr.dataplane.errors import Code, Failed
+
+_MESSAGES = ("SendMessage", "SendStreamingMessage")
+_ABOUT_A_TASK = ("GetTask", "CancelTask", "SubscribeToTask")
+_LINE_END = re.compile(rb"\r\n|\r|\n")
+
+type _Fields = dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class Call:
+    """A request, as far as a gateway needs to know it."""
+
+    method: str
+    task: str | None = None
+    context: str | None = None
+    references: tuple[str, ...] = ()  # other tasks that a message mentions
+
+
+def parse(body: bytes) -> _Fields:
+    """The JSON-RPC envelope: one object with a method."""
+    try:
+        fields = json.loads(body.decode(), object_pairs_hook=_no_name_twice)
+    except (ValueError, RecursionError) as error:
+        raise Failed(Code.PARSE_ERROR, str(error)) from None
+    if not isinstance(fields, dict) or not isinstance(fields.get("method"), str):
+        raise Failed(Code.INVALID_REQUEST, "expected one object with a method")
+    if isinstance(fields.get("id"), (dict, list)):
+        raise Failed(Code.INVALID_REQUEST, "the id is neither a text nor a number")
+    return fields
+
+
+def read_call(fields: _Fields) -> Call:
+    """Only the six methods that a gateway passes on (Section 3.19, rule 6)."""
+    method = _get(fields, "method", str) or ""
+    if "PushNotificationConfig" in method:
+        raise Failed(Code.PUSH_NOTIFICATION_NOT_SUPPORTED)
+    if method == "GetExtendedAgentCard":
+        raise Failed(Code.UNSUPPORTED_OPERATION)
+    if method not in (*_MESSAGES, *_ABOUT_A_TASK, "ListTasks"):
+        raise Failed(Code.METHOD_NOT_FOUND, method)
+    params = _get(fields, "params", dict)
+    if params is None:
+        raise Failed(Code.INVALID_PARAMS, "params is missing")
+    if method == "ListTasks":
+        return Call(method, context=_get(params, "contextId", str))
+    if method in _ABOUT_A_TASK:
+        if task := _get(params, "id", str):
+            return Call(method, task)
+        raise Failed(Code.INVALID_PARAMS, "id is missing")
+    message = _get(params, "message", dict)
+    if message is None:
+        raise Failed(Code.INVALID_PARAMS, "message is missing")
+    if _get(_get(params, "configuration", dict) or {}, "taskPushNotificationConfig", dict):
+        raise Failed(Code.PUSH_NOTIFICATION_NOT_SUPPORTED)
+    references = _get(message, "referenceTaskIds", list) or []
+    if not all(isinstance(task, str) for task in references):
+        raise Failed(Code.INVALID_PARAMS, "referenceTaskIds holds something else than texts")
+    task, context = _get(message, "taskId", str), _get(message, "contextId", str)
+    return Call(method, task, context, tuple(references))
+
+
+def read_answer(body: bytes) -> _Fields:
+    """A JSON-RPC answer, with a result or an error. Raises ValueError if it is none."""
+    try:
+        answer = json.loads(body)
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
+    if isinstance(answer, dict):
+        error = answer.get("error")
+        if "result" in answer or (isinstance(error, dict) and isinstance(error.get("code"), int)):
+            return answer
+    raise ValueError("neither a result nor an error of JSON-RPC")
+
+
+def read_event(event: bytes) -> _Fields | None:
+    """The answer inside one server sent event. None for a comment, or what is no answer."""
+    lines = (line.partition(b":") for line in _LINE_END.split(event))
+    try:
+        return read_answer(b"\n".join(value for name, _, value in lines if name == b"data"))
+    except ValueError:
+        return None
+
+
+def ids(result: Any) -> list[tuple[str, str]]:
+    """The task and the context an answer or an event is about."""
+    if not isinstance(result, dict):
+        return []
+    name, about = "id", result  # GetTask and CancelTask answer with the task itself
+    for part in ("task", "message", "statusUpdate", "artifactUpdate"):
+        if isinstance(result.get(part), dict):
+            name, about = "id" if part == "task" else "taskId", result[part]
+    found = (("task", about.get(name)), ("context", about.get("contextId")))
+    return [(kind, value) for kind, value in found if value and isinstance(value, str)]
+
+
+def _get[T](fields: _Fields, name: str, kind: type[T]) -> T | None:
+    """One field. An empty text counts as none, as in protobuf."""
+    for other in fields:
+        if other != name and other.replace("_", "").casefold() == name.casefold():
+            raise Failed(Code.INVALID_PARAMS, f"{other} is not a name in A2A, use {name}")
+    value = fields.get(name)
+    if value is None or value == "":
+        return None
+    if not isinstance(value, kind):
+        raise Failed(Code.INVALID_PARAMS, f"{name} has the wrong type")
+    return value
+
+
+def _no_name_twice(pairs: Iterable[tuple[str, Any]]) -> _Fields:
+    fields: _Fields = {}
+    for name, value in pairs:
+        if name in fields:
+            raise ValueError(f"{name} appears twice in one object")
+        fields[name] = value
+    return fields
