@@ -59,7 +59,9 @@ async def load(
 
     async with asyncio.TaskGroup() as group:
         for number in range(round(plan.rate * plan.seconds)):
-            group.create_task(request(number / plan.rate))
+            at = number / plan.rate
+            await asyncio.sleep(began + at - now())  # to prepare all of them now takes too long
+            group.create_task(request(at))
 
 
 def _outcome(answer: StreamResponse) -> dict[str, str | None]:

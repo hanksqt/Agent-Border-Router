@@ -104,6 +104,24 @@ async def test_messages_leave_on_time_although_no_answer_comes():
     assert [line["seconds"] > 0.1 for line in lines] == [True] * 5 + [False] * 15
 
 
+async def test_the_first_message_of_a_long_plan_leaves_on_time():
+    """An hour of requests needs a second to prepare, if somebody prepares them all."""
+
+    async def answer(message):
+        return done(message)
+
+    lines, client = [], NocClient(Gateway(answer).http)
+    plan = Plan(rate=20, seconds=3600, work=0)
+    loading = asyncio.create_task(load(client, APPLY, plan, lines.append))
+    async with asyncio.timeout(5):
+        while not lines:
+            await asyncio.sleep(0.01)
+    loading.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await loading
+    assert lines[0]["sent"] - lines[0]["planned"] < 0.02
+
+
 @pytest.mark.parametrize(
     ("problem", "name", "why"),
     [
