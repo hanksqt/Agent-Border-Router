@@ -207,11 +207,11 @@ class GatewayConfig(Section):
         lost = [neighbor.domain for neighbor in self.neighbors if not neighbor.address]
         if lost and not self.dns:
             raise ValueError(f"{lost[0]} has no address, and there is no dns.server to ask")
-        _only_once("two neighbors are", domains)
+        only_once("two neighbors are", domains)
         hosts = [f"gw.{domain}" for domain in domains]
-        _only_once("two hosts are", [*hosts, *(agent.server_name for agent in self.agents)])
+        only_once("two hosts are", [*hosts, *(agent.server_name for agent in self.agents)])
         offers = [offer.name for agent in self.agents for offer in agent.capabilities]
-        _only_once("two agents offer", offers)
+        only_once("two agents offer", offers)
         return self
 
 
@@ -232,7 +232,7 @@ class ClientConfig(Section):
     tls: Tls
 
 
-def _only_once(what: str, things: Iterable[Hashable]) -> None:
+def only_once(what: str, things: Iterable[Hashable]) -> None:
     seen: set[Hashable] = set()
     for thing in things:
         if thing in seen:

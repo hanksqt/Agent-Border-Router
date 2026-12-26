@@ -38,9 +38,11 @@ grant = typer.Typer(help="Grants: who may announce which capability.", no_args_i
 show = typer.Typer(help="What a running gateway knows.", no_args_is_help=True)
 neighbor = typer.Typer(help="Sessions of a running gateway.", no_args_is_help=True)
 noc = typer.Typer(help="The client side: ask others for a capability.", no_args_is_help=True)
+lab = typer.Typer(help="The five domains of the lab.", no_args_is_help=True)
 app.add_typer(show, name="show")
 app.add_typer(neighbor, name="neighbor")
 app.add_typer(noc, name="noc")
+app.add_typer(lab, name="lab")
 app.add_typer(key, name="key")
 app.add_typer(grant, name="grant")
 
@@ -377,6 +379,19 @@ def _show_answer(answer: Task | A2AMessage) -> None:
             ("answer", "\n".join(filter(None, said))),
         ]
     )
+
+
+# The lab
+
+
+@lab.command("gen")
+def lab_gen() -> None:
+    """Make new certificates, keys, grants, zones and configuration files from lab/lab.yaml."""
+    from abr.lab import gen
+
+    with _one_line_errors():
+        made = gen.generate(gen.FILE, gen.RUN)
+        typer.echo(f"{len(made.domains)} domains in {gen.RUN / 'lab'} and {gen.RUN / 'local'}")
 
 
 # Files

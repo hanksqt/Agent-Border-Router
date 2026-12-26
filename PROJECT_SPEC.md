@@ -1311,6 +1311,9 @@ relationships:
   - {lateral: [east.example, noc.example]}
   - {lateral: [noc.example, rogue.example]}
 
+# Whoever holds the key of a namespace says who may offer its capabilities
+namespaces: [netops.example, secops.example]
+
 capabilities:
   - {name: netops.example/change.apply, safe: false, max_extra: 1, offered_by: [east.example, west.example]}
   - {name: netops.example/diag.path,    safe: true,  max_extra: 0, offered_by: [west.example, hub.example]}
@@ -1347,7 +1350,7 @@ The import lists are wide open on purpose, so the attacks show what the signatur
 
 1. Certificates need basicConstraints, keyUsage, extendedKeyUsage (server and client), subjectAltName, subjectKeyIdentifier and authorityKeyIdentifier, all of them, because Python 3.13 and newer check certificates strictly by default [tested].
 2. `not_before` is five minutes in the past, so a clock that jumps after the laptop wakes up does no harm.
-3. `make lab-gen` creates everything new. `make lab-up` refuses to start with certificates that have less than one day left or with expired grants.
+3. `make lab-gen` creates everything new. `make lab-up` and `make local-up` refuse to start with certificates that have less than one day left, with grants that have less than one hour left, or if `lab.yaml` has changed since.
 
 ### 4.9 DNS
 
@@ -2127,7 +2130,7 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
 2. **Depends on:** Phase 6. **Read first:** Sections 2.8, 3.23, 4.5, 4.7 to 4.10, 4.13, 4.15, 7.6 to 7.8.
 3. **Files:** `lab/{lab,scenarios}.yaml`, `src/abr/discovery.py`, `src/abr/lab/{__init__,gen,backend,scenarios}.py`, `src/abr/noc/load.py`, `src/abr/checks/p7.py`, `tests/unit/{test_lab_data,test_metrics}.py`, `tests/local/{test_discovery,test_scenarios}.py`, more jobs in `ci.yml`.
 4. **Steps:**
-   1. `abr lab gen` from Section 4.7: everything both backends need, under `run/`. It refuses a circle of providers and a capability whose namespace has no key.
+   1. `abr lab gen` from Section 4.7: everything both backends need, under `run/`. It refuses a circle of providers, a capability whose namespace has no key, names that are no domain of the lab, and two relationships for one pair.
    2. Discovery (3.23) with dnspython's asyncio resolver, `configure=False`, own source address, 2 s limit. Private SVCB parameters arrive as raw bytes in a `value` field, so compare bytes.
    3. `LocalBackend`: CoreDNS, 4 agents, 5 gateways as child processes with logs under `run/local/`. `up` waits until all 12 session ends are established and gw-noc has the four routes of Section 4.5.
    4. The load generator (Section 7.6): fixed send times, one message id per request, one result line each.

@@ -1,0 +1,34 @@
+domains:
+  noc.example:   {short: noc,   wan: 203.0.113.2,  lan: 10.10.0.1, host: noc-ops,     host_ip: 10.10.0.10, loopback: 10}
+  east.example:  {short: east,  wan: 203.0.113.6,  lan: 10.20.0.1, host: agent-east,  host_ip: 10.20.0.10, loopback: 20}
+  west.example:  {short: west,  wan: 203.0.113.10, lan: 10.30.0.1, host: agent-west,  host_ip: 10.30.0.10, loopback: 30}
+  hub.example:   {short: hub,   wan: 203.0.113.14, lan: 10.40.0.1, host: agent-hub,   host_ip: 10.40.0.10, loopback: 40}
+  rogue.example: {short: rogue, wan: 203.0.113.18, lan: 10.66.0.1, host: agent-rogue, host_ip: 10.66.0.10, loopback: 66}
+
+relationships:
+  - {provider: hub.example, customer: noc.example}
+  - {provider: hub.example, customer: east.example}
+  - {provider: hub.example, customer: west.example}
+  - {provider: hub.example, customer: rogue.example}
+  - {lateral: [east.example, noc.example]}
+  - {lateral: [noc.example, rogue.example]}
+
+# Whoever holds the key of a namespace says who may offer its capabilities
+namespaces: [netops.example, secops.example]
+
+capabilities:
+  - {name: netops.example/change.apply, safe: false, max_extra: 1, offered_by: [east.example, west.example]}
+  - {name: netops.example/diag.path,    safe: true,  max_extra: 0, offered_by: [west.example, hub.example]}
+  - {name: secops.example/ioc.lookup,   safe: true,  max_extra: 0, offered_by: [hub.example]}
+  - {name: secops.example/host.isolate, safe: false, max_extra: 0, offered_by: [west.example]}
+
+# Nobody granted this. The grant is signed with rogue's own key.
+false_claims:
+  - {name: netops.example/change.apply.srlinux, by: rogue.example}
+
+policy:
+  default:       {import: ["*"], export: ["*"]}
+  rogue.example: {import: ["*"], export: []}        # announces nothing until the attack tool is used
+
+dns:   {address: 203.0.113.22, port: 53, loopback: 127.5.0.22, loopback_port: 5353, ttl: 60}
+ports: {session: 61179, wan: 8443, lan: 8443, agent: 9443}
