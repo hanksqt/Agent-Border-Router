@@ -41,6 +41,16 @@ async def test_the_certificate_says_who_the_client_is(stage):
             assert error_of(response) == Code.TASK_NOT_FOUND
 
 
+async def test_answers_do_not_wait_for_an_acknowledgement(stage):
+    """Headers and body are two writes. Without this option the second one waits up to 40 ms until
+    the client has acknowledged the first one, and that at every gateway of the way."""
+    async with stage.listening() as client:
+        await client.get("/catalog")
+        [connection] = client.listener.server_state.connections
+        sock = connection.transport.get_extra_info("socket")
+        assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY)
+
+
 async def test_a_certificate_of_another_ca(stage):
     async with stage.listening(ca="other") as client:
         with pytest.raises(httpx.TransportError):
