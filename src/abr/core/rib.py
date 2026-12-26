@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
-from abr.core.checks import Context, CoreConfig, allows, judge
+from abr.core.checks import Context, CoreConfig, allows, expires, judge
 from abr.core.reasons import Reason
 from abr.crypto.keys import KeyStore
 from abr.crypto.path import extend
@@ -70,6 +70,7 @@ class RoutingCore:
         self._local: dict[Capability, Route] = {}  # our own agents, the path is still empty
         self._sessions: dict[str, _Session] = {}
         self._best: dict[Capability, Best] = {}  # the third table
+        self._blocked: dict[str, float] = {}  # until when, on the monotonic clock
 
     # From the session manager
 
@@ -143,6 +144,47 @@ class RoutingCore:
         self._local.pop(name, None)
         self._decide([name])
 
+    # Time, and what the operator changes
+
+    def tick(self) -> None:
+        """Once per second: refresh our own routes, drop expired ones, end blocks (3.16)."""
+        now = self._clock.time()
+        changed: list[Capability] = []
+        for name, route in self._local.items():
+            age = now - route.origin.issued / 1000
+            if not 0 <= age < route.origin.lifetime / 3:  # below 0 after our clock jumped back
+                origin = replace(route.origin, issued=int(now * 1000))
+                self._local[name] = replace(route, origin=origin)
+                changed.append(name)
+        for domain, session in self._sessions.items():
+            expired = [name for name, heard in session.heard.items() if expires(heard.route) < now]
+            for name in expired:
+                del session.heard[name]
+                self._events.write("route_expired", neighbor=domain, capability=name)
+                changed.append(name)
+        for domain, end in list(self._blocked.items()):
+            if end <= self._clock.monotonic():
+                del self._blocked[domain]
+                changed += self._heard_from(domain)
+        self._decide(changed)
+
+    def block(self, domain: str, seconds: float) -> None:
+        """Requests to it fail, so its routes are out of the choice for a while."""
+        self._blocked[domain] = self._clock.monotonic() + seconds
+        self._decide(self._heard_from(domain))
+
+    def _heard_from(self, domain: str) -> list[Capability]:
+        return list(self._sessions[domain].heard) if domain in self._sessions else []
+
+    def reconfigure(self, config: CoreConfig, keys: KeyStore) -> None:
+        """New lists, keys or mode for the same neighbors: judge every stored route again."""
+        self._config, self._keys = config, keys
+        for domain, session in self._sessions.items():
+            for name, heard in session.heard.items():
+                session.heard[name] = self._judged(domain, heard.route)
+        self._decide([name for session in self._sessions.values() for name in session.heard])
+        self._look_again(sorted(self._best, key=str))  # the export lists may be new too
+
     # For the forwarder
 
     def best_for(self, name: Capability) -> Best | None:
@@ -184,6 +226,7 @@ class RoutingCore:
             for domain, session in self._sessions.items()
             if (heard := session.heard.get(name))
             and not heard.refused
+            and domain not in self._blocked
             and origin in (None, heard.route.path[0].domain)
         ]
         return min(usable, key=self._rank, default=None)
@@ -205,6 +248,11 @@ class RoutingCore:
             if before != after:  # a refresh is no change
                 via, path = after or (None, [])
                 self._events.write("best_changed", capability=name, via=via, path=path)
-        for domain in sorted(self._sessions) if changed else ():
-            self._sessions[domain].todo.update(dict.fromkeys(changed))
+        if changed:
+            self._look_again(changed)
+
+    def _look_again(self, names: Iterable[Capability]) -> None:
+        """There may be news about these names for every neighbor."""
+        for domain in sorted(self._sessions):
+            self._sessions[domain].todo.update(dict.fromkeys(names))
             self.on_change(domain)

@@ -1,5 +1,6 @@
-"""The repo is public: nothing private may ever be tracked."""
+"""Nothing private is ever tracked, because the repo is public. And the core stays pure."""
 
+import ast
 import re
 import subprocess
 from pathlib import Path, PurePath
@@ -50,3 +51,17 @@ def test_no_tracked_file_contains_a_private_key_or_an_api_key():
         if (ROOT / p).is_file() and SECRETS.search((ROOT / p).read_bytes())
     ]
     assert found == []
+
+
+PURE = [*(ROOT / "src/abr/core").glob("*.py"), ROOT / "src/abr/session/fsm.py"]
+
+
+@pytest.mark.parametrize("file", PURE, ids=lambda file: file.name)
+def test_the_core_and_the_state_machine_know_no_sockets_and_no_clock(file):
+    imported = set()
+    for node in ast.walk(ast.parse(file.read_text())):
+        if isinstance(node, ast.Import):
+            imported |= {name.name.partition(".")[0] for name in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            imported.add(node.module.partition(".")[0])
+    assert imported & {"asyncio", "socket", "ssl", "time", "datetime", "httpx", "uvicorn"} == set()

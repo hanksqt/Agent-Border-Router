@@ -65,6 +65,11 @@ class Context:
     now: float  # seconds since 1970
 
 
+def expires(route: Route) -> float:
+    """When its lifetime runs out, in seconds since 1970."""
+    return route.origin.issued / 1000 + route.origin.lifetime
+
+
 def allows(entries: Iterable[str], capability: Capability) -> bool:
     """Is it on an import or export list? An entry is *, a namespace/, or a name (Section 3.15)."""
     name = str(capability)
@@ -79,16 +84,15 @@ def judge(route: Route, neighbor: str, context: Context) -> tuple[Reason, str] |
     config, now = context.config, context.now
     policy = config.neighbors[neighbor]
     domains = [hop.domain for hop in route.path]
-    issued = route.origin.issued / 1000
     if domains[-1] != neighbor:
         return Reason.FIRST_HOP_MISMATCH, ""
     if config.domain in domains:
         return Reason.LOOP, ""
     if len(set(domains)) < len(domains):
         return Reason.DUPLICATE_DOMAIN, ""
-    if issued > now + CLOCK_DIFFERENCE:
+    if route.origin.issued / 1000 > now + CLOCK_DIFFERENCE:
         return Reason.FROM_FUTURE, ""
-    if issued + route.origin.lifetime < now:
+    if expires(route) < now:
         return Reason.EXPIRED, ""
     if not allows(policy.imports, route.capability):
         return Reason.POLICY_DENIED, ""
