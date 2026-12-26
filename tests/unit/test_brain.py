@@ -1,6 +1,8 @@
 """The ticket brain (Section 4.14). Claude is always a fake here, nothing leaves this machine."""
 
 import json
+import logging
+import re
 import time
 
 import httpx
@@ -8,9 +10,12 @@ import httpx2
 import pytest
 import yaml
 from stage import task
+from typer.testing import CliRunner
 
 from abr import ROOT, jsonl
+from abr.cli import app
 from abr.config import load
+from abr.dataplane.errors import Code, jsonrpc_error
 from abr.noc.brain import CATALOG, Catalog, ClaudeBrain, Offer, ScriptedBrain, offered
 
 SPEC = (ROOT / "PROJECT_SPEC.md").read_text().partition("\n### 4.14 ")[2].partition("\n### ")[0]
@@ -326,3 +331,141 @@ async def test_no_environment_sends_the_key_elsewhere(claude, brain, monkeypatch
     assert request.url.host == "api.anthropic.com"
     assert request.headers["authorization"] == f"Bearer {KEY}"
     assert claude.proxies == [None]
+
+
+# The command
+
+HASH, HOST = TICKETS[12]["ticket"], TICKETS[15]["ticket"]
+
+
+@pytest.fixture
+def gateway(monkeypatch):
+    gateway = Gateway({APPLY: False, DIAG: True, LOOKUP: True, ISOLATE: False})  # Section 4.5
+    monkeypatch.setattr("abr.noc.client.to_gateway", gateway.client)
+    return gateway
+
+
+@pytest.fixture
+def key(monkeypatch, tmp_path, usage):
+    """The place of the API key, with nothing there yet."""
+    file = tmp_path / "anthropic_api_key"
+    monkeypatch.setattr("abr.noc.brain.KEYS", (tmp_path / "not here", file))
+    monkeypatch.setattr("abr.noc.brain.USAGE", usage)
+    return file
+
+
+def ticket(*argv, stdin=None):
+    done = CliRunner().invoke(app, ["noc", "ticket", *argv], input=stdin)
+    return done.exit_code, done.stdout, done.stderr
+
+
+def test_a_safe_one_is_asked_at_once(gateway):
+    code, out, err = ticket(HASH)
+    assert (code, err) == (0, "")
+    assert gateway.messages == [(LOOKUP, HASH)]
+    lines = out.splitlines()
+    assert lines[:2] == [f"choice:       {LOOKUP}", "reason:       the ticket says 'hash'"]
+    assert re.fullmatch(r"context:      [0-9a-f-]{36}", lines[2])
+    assert lines[3:] == ["state:        completed", "answer:       done"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "stdin", "sent"),
+    [
+        ([], "y\n", True),
+        ([], "n\n", False),
+        ([], "\n", False),
+        ([], "", False),  # a script without --yes
+        (["--yes"], "", True),
+    ],
+)
+def test_what_changes_something_waits_for_a_yes(gateway, argv, stdin, sent):
+    code, out, err = ticket(HOST, *argv, stdin=stdin)
+    assert out.startswith(f"choice:       {ISOLATE}\nreason:       the ticket says 'quarantine'\n")
+    assert (f"{ISOLATE} is not marked as safe" in err) == (not argv)
+    assert code == (0 if sent else 1)
+    assert gateway.messages == ([(ISOLATE, HOST)] if sent else [])
+
+
+def test_a_ticket_that_fits_nothing_goes_nowhere(gateway):
+    code, out, err = ticket(TICKETS[17]["ticket"], "--yes")
+    assert (code, err) == (1, "")
+    assert out == "choice:       none\nreason:       the ticket has none of the keywords\n"
+    assert gateway.messages == []
+
+
+def test_an_unknown_outcome_can_be_asked_about(gateway):
+    gateway.answer = jsonrpc_error(1, Code.OUTCOME_UNKNOWN, "")
+    code, out, err = ticket(HASH)
+    context = re.search(r"^context: +(\S+)$", out, re.M)[1]
+    assert code == 3
+    assert err.endswith(f"\nask with: abr noc ask {LOOKUP} {context}\n")
+
+
+def test_without_the_gateway_nothing_is_chosen(gateway):
+    gateway.routes = None
+    code, out, err = ticket(HASH)
+    assert (code, out) == (1, "")
+    assert err == "error: the gateway does not say what has a route now: ConnectTimeout\n"
+
+
+@pytest.mark.parametrize(
+    ("content", "mode", "says"),
+    [(None, 0, ".secrets/"), ("\n", 0o600, ".secrets/"), (KEY, 0o640, "600"), (KEY, 0o604, "600")],
+)
+def test_claude_needs_a_key_that_is_private(gateway, claude, key, content, mode, says):
+    if content is not None:
+        key.write_text(content)
+        key.chmod(mode)
+    code, out, err = ticket(HASH, "--brain", "claude")
+    assert (code, out, err.count("\n")) == (2, "", 1)
+    assert says in err
+    assert KEY not in err
+    assert (gateway.messages, claude.asked) == ([], [])
+
+
+@pytest.fixture
+def with_key(key):
+    key.write_text(f"{KEY}\n")
+    key.chmod(0o600)
+    return key
+
+
+def test_claude_chooses_and_the_rest_is_the_same(gateway, claude, with_key, usage):
+    claude.answer = says("tool_use", picks(reason="Is this file known?", capability=LOOKUP))
+    code, out, err = ticket(HASH, "--brain", "claude")
+    assert (code, err) == (0, "")
+    assert out.startswith(f"choice:       {LOOKUP}\nreason:       Is this file known?\n")
+    assert gateway.messages == [(LOOKUP, HASH)]
+    enum = claude.body()["tools"][0]["input_schema"]["properties"]["capability"]["enum"]
+    assert enum == [*(str(one.name) for one in KNOWN), "none"]
+    assert len(list(jsonl.read(usage))) == 1
+
+
+def test_words_from_outside_do_not_control_the_terminal(gateway, claude, with_key):
+    words = "It says\n\n  \x1b[2Jisolate\r\u202e it\nchoice:       fake"
+    claude.answer = says("tool_use", picks(reason=words, capability="none"))
+    _, out, _ = ticket(HASH, "--brain", "claude")
+    said = "It says \ufffd[2Jisolate \ufffd it choice: fake"
+    assert out == f"choice:       none\nreason:       {said}\n"
+
+
+def test_the_key_never_shows(gateway, claude, with_key, tmp_path, caplog, monkeypatch):
+    async def no_time(seconds):
+        """The SDK tries a lost connection again after a while."""
+
+    monkeypatch.setattr("anyio.sleep", no_time)
+    good = says("tool_use", picks(reason="Is this file known?", capability=LOOKUP))
+    wrong = refuses(401, "authentication_error", "invalid x-api-key")
+    for answer in (good, wrong, httpx2.ConnectError("no way there")):
+        claude.answer = answer
+        with caplog.at_level(logging.DEBUG):
+            _, out, err = ticket(HASH, "--brain", "claude")
+        assert out
+        assert KEY not in out + err
+    assert all(request.headers["authorization"] == f"Bearer {KEY}" for request in claude.asked)
+    assert "https://api.anthropic.com/v1/messages" in caplog.text  # so the log was on
+    assert KEY not in caplog.text
+    written = [file for file in tmp_path.rglob("*") if file.is_file() and file != with_key]
+    assert written
+    assert not any(KEY in file.read_text() for file in written)

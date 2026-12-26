@@ -348,16 +348,66 @@ def noc_send(
     """
     from a2a.utils.errors import A2AError
 
-    from abr.noc.client import NocClient, OutcomeUnknown, new_context, to_gateway
+    with _one_line_errors((*OPERATORS_MISTAKES, A2AError)):
+        _send(config, Capability.parse(capability), text)
+
+
+@noc.command("ticket")
+def noc_ticket(
+    text: Annotated[str, typer.Argument(help="The ticket, in plain words.")],
+    brain: Annotated[
+        Literal["scripted", "claude"],
+        typer.Option(help="Who reads it: keyword rules, or Claude Haiku with your API key."),
+    ] = "scripted",
+    yes: Annotated[
+        bool, typer.Option("--yes", help="Send it without a question, also if it changes things.")
+    ] = False,
+    config: ClientFile = CLIENT_FILE,
+) -> None:
+    """Choose a capability for a ticket, say why, and send the ticket there (Section 4.14).
+
+    Exit code 1 means that it was not done, 2 that there is no API key, and 3 that nobody can say.
+    """
+    from a2a.utils.errors import A2AError
+    from httpx import HTTPError
+
+    from abr.config import load
+    from abr.noc import brain as brains
+    from abr.noc.client import to_gateway
 
     with _one_line_errors((*OPERATORS_MISTAKES, A2AError)):
-        name, http, context = Capability.parse(capability), to_gateway(config), new_context()
-        _show([("context", context)])
+        reader: brains.Brain = brains.ScriptedBrain()
+        if brain == "claude":
+            try:
+                reader = brains.ClaudeBrain(brains.read_key(), brains.USAGE)
+            except brains.NoKey as error:
+                _fail(error, 2)
+        known, http = load(brains.CATALOG, brains.Catalog).capabilities, to_gateway(config)
         try:
-            answer = _closing(http, NocClient(http).send(name, text, context))
-        except OutcomeUnknown as error:
-            _fail(f"{error}\nask with: abr noc ask {name} {context}", UNKNOWN)
-        _show_answer(answer.task if answer.HasField("task") else answer.message)
+            offers = _closing(http, brains.offered(http, known))
+        except HTTPError as error:
+            why = str(error) or type(error).__name__
+            _fail(f"the gateway does not say what has a route now: {why}")
+        choice = asyncio.run(reader.choose(text, offers))
+        name = choice.offer.name if choice.offer else brains.NONE
+        _show([("choice", name), ("reason", " ".join(choice.reason.split()))])
+        if choice.offer is None:
+            raise typer.Exit(1)
+        if not (choice.offer.safe or yes):
+            typer.confirm(f"{name} is not marked as safe. Send it?", abort=True, err=True)
+        _send(config, choice.offer.name, text)
+
+
+def _send(config: Path, name: Capability, text: str) -> None:
+    from abr.noc.client import NocClient, OutcomeUnknown, new_context, to_gateway
+
+    http, context = to_gateway(config), new_context()
+    _show([("context", context)])
+    try:
+        answer = _closing(http, NocClient(http).send(name, text, context))
+    except OutcomeUnknown as error:
+        _fail(f"{error}\nask with: abr noc ask {name} {context}", UNKNOWN)
+    _show_answer(answer.task if answer.HasField("task") else answer.message)
 
 
 @noc.command("ask")

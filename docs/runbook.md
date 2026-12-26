@@ -61,6 +61,24 @@ The first line of the answer is the context id. Exit code 1 means that the chang
 abr_on noc-ops noc ask netops.example/change.apply CONTEXT --config /etc/abr/client.yaml
 ```
 
+## Send a ticket
+
+`abr noc ticket` takes plain words, picks a capability and sends the ticket there. On the host, with the lab from `make local-up`:
+
+```
+uv run abr noc ticket "Is this file hash known bad? 44d88612fea8a8f36de82e1278abb02f" --config run/local/noc/client.yaml
+```
+
+It prints the capability and the reason before it sends anything. If the capability can change something, like `host.isolate`, it asks you first. It only picks names from `lab/catalog.yaml` that have a route at this moment. If none of them fits, nothing is sent and the exit code is 1.
+
+Keyword rules read the ticket. With `--brain claude` Claude Haiku does, and that needs your own API key. This stores it without leaving it in the history of your shell:
+
+```
+(umask 077; mkdir -p .secrets; cat > .secrets/anthropic_api_key)
+```
+
+Paste the key, press Enter and then Ctrl-D.
+
 ## Break and heal
 
 ```

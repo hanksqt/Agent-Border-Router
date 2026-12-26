@@ -1440,7 +1440,8 @@ Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name 
 | `abr lab capture` | Records what gw-noc exchanges with other domains, on eth1 of inet. `--seconds` 10, `--out` run/capture.pcapng, with the TLS keys inside. All sessions of gw-noc begin anew first, because TLS 1.3 cannot be decrypted without the handshake. Only in containers |
 | `abr switch [NAME=VALUE]...` | Changes lab switches (4.16) until the next `abr reload`, as in `abr switch mode=off leak_check=false`. A value is JSON or a plain word, so a list needs its quotes: `'providers=["west.example"]'`. Without a value it shows them |
 | `abr attack KIND`, `abr attack stop` | Section 4.16, only with `ABR_LAB=1` |
-| `abr noc send CAPABILITY TEXT`, `abr noc ticket TEXT` | The client side: one request, a ticket. Every request gets its own context id, which is printed first. Exit code 1 means that it was not done, and 3 that nobody can say |
+| `abr noc send CAPABILITY TEXT` | The client side: one request. It gets its own context id, which is printed first. Exit code 1 means that it was not done, and 3 that nobody can say |
+| `abr noc ticket TEXT` | Picks a capability for a ticket (4.14), shows it with the reason, and sends the ticket like `abr noc send`. `--brain` scripted or claude, and `--yes` to send without a question. Exit code 1 also means that nothing fits or that the operator said no, and 2 that there is no API key |
 | `abr noc load CAPABILITY` | Requests at fixed times: `--rate` 20 per second, `--seconds` 12, `--work` 0.02 seconds each. With `--pause S` every task gets a second message S seconds after the first. With `--ask` the client finds out what became of every request with an unknown outcome (3.20). `--straight` is for a file like `straight.yaml`: the requests go to an agent, without a gateway and without its card. Prints a line of `requests.jsonl` (4.13) for each message when its outcome is known |
 | `abr noc ask CAPABILITY CONTEXT` | What happened to a request with an unknown outcome (the steps in 3.20). Exit code 3 means that nobody can say yet |
 
@@ -1502,7 +1503,7 @@ A ticket is plain text. The brain answers with one capability name or `none`. It
 1. The list of choices is built from the local file `lab/catalog.yaml` (names and descriptions written by the NOC itself), minus every entry that has no valid route in `GET /catalog` right now, plus `none`. Text from other domains never enters the prompt.
 2. The model does not see domains, paths or providers.
 3. The answer is checked against the list again in code. Anything else counts as `none`.
-4. Capabilities that are not safe need a yes from the operator before anything is sent (`--yes` for scripts).
+4. Capabilities that are not safe need a yes from the operator before anything is sent (`--yes` for scripts). No answer is a no. Whether a capability is safe comes with its route, so from the domain that holds the grant.
 5. `--brain scripted` uses the keyword rules below, needs no key, and is the default in tests and CI. `--brain claude` uses Claude Haiku.
 
 `lab/catalog.yaml`:
