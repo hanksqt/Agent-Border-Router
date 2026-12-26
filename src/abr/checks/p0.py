@@ -15,6 +15,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from abr import ROOT
+from abr.checks.common import find, sh
 from abr.checks.report import Check
 
 LAB = "abr"
@@ -30,20 +31,6 @@ SKILLS = (
     "dataviz humanizer session-handoff caveman-compress plan-grill explain-codebase "
     "interview-prep technical-resume-builder linkedin-post-writer llm-wiki"
 ).split()
-
-
-def sh(*argv: str) -> str:
-    """Output of a command, or an empty string when it is missing or fails."""
-    try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=60, cwd=ROOT)
-    except FileNotFoundError:
-        return ""
-    return done.stdout.strip() if done.returncode == 0 else ""
-
-
-def find(pattern: str, text: str) -> str:
-    match = re.search(pattern, text, re.M)
-    return match.group(1) if match else ""
 
 
 def other_labs(labels: Iterable[str]) -> list[str]:
