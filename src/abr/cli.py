@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from itertools import groupby
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, Protocol
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, Protocol, cast
 
 import typer
 
@@ -31,6 +31,7 @@ if TYPE_CHECKING:  # they are slow to import, so only the commands that need the
     from httpx import AsyncClient
 
     from abr.lab.backend import Backend
+    from abr.lab.clab import ClabBackend
 
 app = typer.Typer(
     help="A border router for AI agents.",
@@ -473,6 +474,25 @@ def lab_heal(backend: WhichLab = "local") -> None:
     """Undo all faults, and wait until the lab is healthy."""
     with _the_lab(backend) as lab:
         typer.echo(f"healthy after {lab.heal():.1f} s")
+
+
+@lab.command("capture")
+def lab_capture(
+    seconds: Annotated[float, typer.Option(min=1, help="How long.")] = 10,
+    out: Annotated[Path | None, typer.Option(help="Default: run/capture.pcapng.")] = None,
+) -> None:
+    """Record what gw-noc exchanges with other domains, with the TLS keys inside.
+
+    Only the lab in containers can do it. The sessions of gw-noc begin anew.
+    """
+    from abr.lab import gen
+
+    file = out or gen.RUN / "capture.pcapng"
+    with _the_lab("clab") as lab:
+        with cast("ClabBackend", lab).capture(file):
+            typer.echo(f"recording for {seconds:g} s")
+            time.sleep(seconds)
+        typer.echo(file)
 
 
 @lab.command("scenario")

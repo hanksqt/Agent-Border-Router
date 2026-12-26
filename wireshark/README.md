@@ -36,6 +36,23 @@ If you have a capture and a TLS key log in two files, this puts them together:
 editcap --inject-secrets tls,keys.log in.pcap out.pcapng
 ```
 
+## Record the lab
+
+With the lab in containers (`make lab-up`), this records everything that gw-noc exchanges with other domains in 10 seconds:
+
+```
+make capture DURATION=10
+```
+
+The result is `run/capture.pcapng` with the TLS keys inside. It needs `editcap`, which comes with TShark. To see the messages and the requests:
+
+```
+cp run/capture.pcapng wireshark/abrp.lua /tmp
+tshark -X lua_script:/tmp/abrp.lua -Y "abrp || http" -r /tmp/capture.pcapng
+```
+
+A TLS connection can only be decrypted if its first packets are in the file. That is why all sessions of gw-noc begin anew when the recording starts, one after the other, and for a moment gw-noc has no routes through that neighbor. The HTTPS connections for requests are left alone. A gateway keeps an idle one for 20 seconds and uses it again, so wait that long after your last request, or it stays encrypted.
+
 ## Read the path
 
 The Info column prints the nearest domain first, so `path [hub.example east.example]` is a route that east.example announced and hub.example passed on. In the packet details it is the other way round. There the hops are in the order they have on the wire, with the origin first.

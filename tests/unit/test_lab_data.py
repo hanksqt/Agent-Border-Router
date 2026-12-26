@@ -298,7 +298,8 @@ ADDRESSES = {  # WAN, LAN and host: Section 4.4 for the containers, 4.10 for the
 
 
 @pytest.mark.parametrize("domain", SHORT)
-def test_the_configuration_of_a_gateway(made, tmp_path, domain):
+def test_the_configuration_of_a_gateway(made, tmp_path, monkeypatch, domain):
+    monkeypatch.setenv("ABR_LAB", "1")  # as in the image
     wan, lan, host, n = ADDRESSES[domain]
     short = SHORT[domain]
     own = made / "local" / short
@@ -314,6 +315,8 @@ def test_the_configuration_of_a_gateway(made, tmp_path, domain):
     assert inside.event_log == Path("/var/log/abr/events.jsonl")
     assert process.state_dir == own
     assert (process.admin_socket, process.event_log) == (own / "admin.sock", own / "events.jsonl")
+    assert inside.lab.tls_key_log == Path("/var/log/abr/keys.log")  # for captures
+    assert process.lab is None
 
     exports = () if domain == ROGUE else ("*",)
     for config, there in ((inside, host), (process, f"127.{n}.1.10")):

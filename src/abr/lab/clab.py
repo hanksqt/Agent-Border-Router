@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import time
-from collections.abc import Callable, Iterable
-from contextlib import suppress
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager, suppress
+from functools import partial
 from pathlib import Path
 from signal import Signals
 from tempfile import TemporaryDirectory
@@ -24,6 +26,9 @@ NAME = "abr"  # of the lab, as in the topology file
 IMAGE = "abr-node:0.1"
 ABR = ["python", "-P", "-m", "abr"]
 OUTPUT = "/var/log/abr/out.log"
+KEYS = "/var/log/abr/keys.log"
+# On inet, eth1 leads to gw-noc. It ends when nobody holds its input open any more
+RECORD = "tcpdump --immediate-mode -i eth1 -w - & read _; kill $!; wait $!"
 # Undoes all that _cut and _spoil can do. Most of it is not there, so errors mean nothing
 HEAL = """
 ip rule del prio 100; ip rule del prio 101
@@ -86,6 +91,51 @@ class ClabBackend(Backend):
         """For everything that leaves inet through these ports."""
         each = [f"tc qdisc add dev eth{port} root netem {how}" for port in ports]
         self._exec("inet", "sh", "-c", " && ".join(each))
+
+    @contextmanager
+    def capture(self, file: Path) -> Iterator[None]:
+        """Records what gw-noc exchanges with other domains. The TLS keys are in the file, too.
+
+        Its sessions begin anew, because nobody can decrypt one without its first packets.
+        """
+        _run("editcap", "--version")  # it comes last, and then the recording would be lost
+        command = ["docker", "exec", "--interactive", _container("inet"), "sh", "-c", RECORD]
+        pipe = subprocess.PIPE
+        with TemporaryDirectory() as folder:
+            packets, keys, both = (Path(folder, name) for name in ("pcap", "keys", "pcapng"))
+            with (
+                packets.open("wb") as output,
+                subprocess.Popen(
+                    command, stdin=pipe, stdout=output, stderr=pipe, text=True
+                ) as recorder,
+            ):
+                said = ""
+                for said in recorder.stderr or ():
+                    if "listening on" in said:
+                        break
+                else:
+                    raise LabNotReady(f"docker exec: {said.strip()}")
+                self._begin_anew()
+                yield
+                recorder.communicate()  # closes its input
+            keys.write_text("".join(self._exec(one, "cat", KEYS) for one in self.gateways.values()))
+            _run("editcap", "--inject-secrets", f"tls,{keys}", str(packets), str(both))
+            shutil.copyfile(both, file)
+
+    def _begin_anew(self) -> None:
+        """All sessions of gw-noc that there are, one at a time, so that it keeps the others."""
+        for one in self.admin(NOC, "GET", "/summary")["neighbors"]:
+            if one["state"] == "established":
+                for action in ("shut", "open"):
+                    self.admin(NOC, "POST", "/neighbor", domain=one["domain"], action=action)
+                self.wait([self.gateways[NOC]], partial(self._no_session, one["domain"]))
+
+    def _no_session(self, neighbor: str) -> list[str]:
+        return [
+            f"the session with {neighbor} is {one['state']}"
+            for one in self.admin(NOC, "GET", "/summary")["neighbors"]
+            if one["domain"] == neighbor and one["state"] != "established"
+        ]
 
     def look(self) -> dict[str, str]:
         """The nodes whose containers run, by the ID of the container."""

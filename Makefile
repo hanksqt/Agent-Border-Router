@@ -2,7 +2,7 @@ UV ?= uv
 
 .DEFAULT_GOAL := help
 .PHONY: help setup tools tools-coredns tools-tla tools-tck lint test test-dissector tla tla-full \
-	planted-bugs lab-gen image lab-up lab-down local-up local-down scenarios clean check-all
+	planted-bugs lab-gen image lab-up lab-down capture local-up local-down scenarios clean check-all
 
 help: ## show this list
 	@grep -hE '^[a-zA-Z0-9%-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 18
@@ -43,6 +43,10 @@ lab-up: ## the lab as 12 containers with a router between them, needs Docker and
 
 lab-down: ## destroy it
 	@$(UV) run abr lab down --backend clab
+
+DURATION ?= 10
+capture: ## record gw-noc for DURATION seconds into run/capture.pcapng, needs make lab-up
+	@$(UV) run abr lab capture --seconds $(DURATION)
 
 local-up: ## the lab as plain processes on loopback addresses, no Docker and no sudo
 	@$(UV) run abr lab up --backend local

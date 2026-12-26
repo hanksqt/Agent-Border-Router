@@ -19,20 +19,22 @@ OTHER = "/home/somebody/Agent-Border-Router/lab/abr.clab.yml"
 
 @pytest.fixture
 def docker(tmp_path, monkeypatch):
-    """Programs with the names docker and containerlab. They write down how they are called."""
+    """Programs with the names of the real ones. They write down how they are called."""
     topology = tmp_path / "lab/abr.clab.yml"
     topology.parent.mkdir()
     topology.write_text(clab.TOPOLOGY.read_text())
     monkeypatch.setattr(clab, "TOPOLOGY", topology)
     folder = tmp_path / "bin"
     folder.mkdir()
-    for name in ("docker", "containerlab"):
+    for name in ("docker", "containerlab", "editcap"):
         program = folder / name
         program.write_text(f"""#!/bin/sh
 echo "{name} $*" >> {folder}/calls
 case "$*" in "ps --all"*) ;; ps*) grep " running " {folder}/docker-ps; exit 0;; esac
 if [ -f {folder}/{name}-$1 ]; then cat {folder}/{name}-$1; exit 0; fi
-if [ -f {folder}/{name}-$1-fails ]; then cat {folder}/{name}-$1-fails >&2; exit 1; fi
+for call in "$1" "$1$2"; do
+    if [ -f {folder}/{name}-$call-fails ]; then cat {folder}/{name}-$call-fails >&2; exit 1; fi
+done
 """)
         program.chmod(0o755)
     monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
@@ -129,6 +131,24 @@ def test_containerlab_that_fails(docker, lab):
     (docker / "containerlab-deploy-fails").write_text("15:04 INFO a\n15:04 ERROR no space left")
     with pytest.raises(LabNotReady, match="containerlab deploy: 15:04 ERROR no space left"):
         lab.deploy()
+
+
+def test_a_capture_that_cannot_begin(docker, lab, tmp_path):
+    """All other calls of docker exec work."""
+    why = "tcpdump: eth1: No such device exists"
+    (docker / "docker-exec--interactive-fails").write_text(f"a warning\n{why}\n")
+    with pytest.raises(LabNotReady, match=f"docker exec: {why}"), lab.capture(tmp_path / "x"):
+        pytest.fail("nobody records")
+    assert not (tmp_path / "x").exists()
+
+
+def test_a_capture_that_nobody_could_finish(docker, lab, tmp_path, monkeypatch):
+    """It is said before the recording, and not after it."""
+    (docker / "editcap").unlink()
+    monkeypatch.setenv("PATH", str(docker))
+    with pytest.raises(LabNotReady, match="editcap is not installed"), lab.capture(tmp_path / "x"):
+        pytest.fail("the recording would be lost")
+    assert calls(docker) == []
 
 
 # run/ belongs to both labs

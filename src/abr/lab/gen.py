@@ -196,6 +196,7 @@ class Site:
     lib: Path  # what has to survive a crash
     log: Path
     run: Path  # the admin socket
+    keys: Path | None = None  # of all TLS connections, so that a capture can be decrypted
 
 
 def generate(file: Path, run: Path) -> LabData:
@@ -286,7 +287,7 @@ def _sites(lab: LabData, data: Domain, gateway: Path, host: Path, local: Path) -
     addresses = str(data.wan), str(data.lan), str(data.host_ip)
     dns, loopback_dns = (lab.dns.address, lab.dns.port), (lab.dns.loopback, lab.dns.loopback_port)
     return (
-        Site(*addresses, dns, ETC, ETC, lib, log, run),
+        Site(*addresses, dns, ETC, ETC, lib, log, run, log / "keys.log"),
         Site(*loopback(data), loopback_dns, gateway, host, local, local, local),
     )
 
@@ -356,7 +357,7 @@ def _gateway(lab: LabData, domain: str, site: Site) -> dict[str, Any]:
         "state_dir": site.lib,
         "admin_socket": site.run / "admin.sock",
         "event_log": site.log / "events.jsonl",
-    }
+    } | ({"lab": {"tls_key_log": site.keys}} if site.keys else {})
 
 
 def _agent(lab: LabData, domain: str, site: Site) -> dict[str, Any]:

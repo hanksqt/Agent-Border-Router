@@ -1436,6 +1436,7 @@ Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name 
 | `abr lab status` | Every role, and what is wrong with sessions and routes. Exit code 2 if the lab is not healthy |
 | `abr lab fault ID`, `abr lab heal` | Section 4.15 |
 | `abr lab scenario ID...` | Runs scenarios of `lab/scenarios.yaml`, writes run records (4.13) and prints `PASS` or `FAIL` with the numbers. `--group` takes all scenarios of a group, with its limits. `--repeat N` gives N runs of each that count. Exit code 1 if a limit was missed |
+| `abr lab capture` | Records what gw-noc exchanges with other domains, on eth1 of inet. `--seconds` 10, `--out` run/capture.pcapng, with the TLS keys inside. All sessions of gw-noc begin anew first, because TLS 1.3 cannot be decrypted without the handshake. Only in containers |
 | `abr attack KIND` | Section 4.16, only with `ABR_LAB=1` |
 | `abr noc send CAPABILITY TEXT`, `abr noc ticket TEXT` | The client side: one request, a ticket. Every request gets its own context id, which is printed first. Exit code 1 means that it was not done, and 3 that nobody can say |
 | `abr noc load CAPABILITY` | Requests at fixed times: `--rate` 20 per second, `--seconds` 12, `--work` 0.02 seconds each. With `--pause S` every task gets a second message S seconds after the first. Prints a line of `requests.jsonl` (4.13) for each message when its outcome is known |
@@ -2175,13 +2176,13 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
 
 1. **Goal:** the same gateway in the real topology, where links can be cut, delayed and made lossy.
 2. **Depends on:** Phase 7. **Read first:** Sections 4.3 to 4.6, 4.15, 7.6.
-3. **Files:** `lab/abr.clab.yml` (Section 4.6), `lab/Dockerfile`, `src/abr/lab/clab.py`, `src/abr/checks/p8.py`, `tests/lab/{test_topology,test_faults}.py`, `docs/runbook.md`.
+3. **Files:** `lab/abr.clab.yml` (Section 4.6), `lab/Dockerfile`, `src/abr/lab/clab.py`, `src/abr/checks/p8.py`, `tests/lab/{test_topology,test_faults,test_capture}.py`, `docs/runbook.md`.
 4. **Steps:**
    1. The image. From the base image of Section 5.3 by digest, with `iproute2`, `iputils-ping`, `procps` and `tcpdump`. Install uv 0.14.0 with pip, then the locked runtime dependencies into `/opt/venv` without the project itself. Copy CoreDNS from `vendor/`. Set `PYTHONPATH=/opt/abr/src` and `ABR_LAB=1`. Command: `sleep infinity`. The source code is mounted from the repo, so a code change needs a restart of the roles and no new image.
    2. `ClabBackend.up`: `abr lab gen` if there is no lab yet, `containerlab deploy`, start CoreDNS, agents and gateways with `docker exec -d`, wait for the healthy state. After a restart of WSL the 12 containers still exist, but without their links, so they are deployed again. A lab of the same name from another copy of the repo is an error and stays as it is.
    3. Isolation tests, then F1 to F8 with the commands of Section 4.15.
    4. N1 to N3 with `tc netem` on inet.
-   5. `make capture`: tcpdump on one interface of inet, key logs of all gateways, one pcapng with keys inside.
+   5. `make capture`: tcpdump on one interface of inet, key logs of all gateways, one pcapng with keys inside. In containers every gateway has `lab.tls_key_log` set to `/var/log/abr/keys.log`.
    6. Write down memory per node and all measured times in `docs/decisions.md`.
 5. **Watch out for:**
    1. containerlab refuses to deploy when a bind path does not exist. `abr lab gen` must create `run/lab/nodes/<name>/` for all 12 nodes, also for inet and dns, and `.secrets/`.
