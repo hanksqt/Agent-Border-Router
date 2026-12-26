@@ -1712,7 +1712,7 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.lab.scenarios` | `measure(...)`, `problems(...)` and `verdict(record)`, which need nothing but the records of a run, the model of `scenarios.yaml`, and `Runner(backend, runs)` with `run(name, scenario, lateness, number)` | 7 |
 | `abr.lab.report` | `REPORT.md` | 10 |
 | `abr.noc.brain` | `ScriptedBrain`, `ClaudeBrain`, both with `choose(ticket, choices) -> str` | 11 |
-| `abr.checks` | `report.py` and one module per phase, `p0.py` to `p13.py` | 0 on |
+| `abr.checks` | `report.py`, `common.py`, `lab.py` with what Phases 7 and 8 ask of their labs, and one module per phase, `p0.py` to `p13.py` | 0 on |
 
 The routing core, the heart of the project:
 

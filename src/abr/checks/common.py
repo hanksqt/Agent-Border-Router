@@ -56,22 +56,23 @@ def passed(*selection: str) -> int:
 @cache
 def names(file: str) -> list[str]:
     """The names of all tests in a file, one per case. Raises if one of them fails."""
-    return re.findall(r"^PASSED \S+?::(\w+)", pytest("-rA", file), re.M)
+    marker = Path(file).parent.name
+    return re.findall(r"^PASSED \S+?::(\w+)", pytest("-rA", "-m", marker, file), re.M)
 
 
 type Verdict = Callable[[], tuple[bool, str]]
 
 
-def missing(file: str, tests: str) -> set[str]:
+def missing(file: str, tests: str, folder: str = "unit") -> set[str]:
     """Which of these tests a file does not have. Raises if any test there fails."""
-    return {f"test_{test}" for test in tests.split()} - set(names(f"tests/unit/{file}.py"))
+    return {f"test_{test}" for test in tests.split()} - set(names(f"tests/{folder}/{file}.py"))
 
 
-def tested(detail: str, **files: str) -> Verdict:
-    """A check that unit tests prove."""
+def tested(detail: str, folder: str = "unit", **files: str) -> Verdict:
+    """A check that the tests in one folder prove."""
 
     def check() -> tuple[bool, str]:
-        gone = {test for file, tests in files.items() for test in missing(file, tests)}
+        gone = {test for file, tests in files.items() for test in missing(file, tests, folder)}
         return not gone, ", ".join([detail, *(f"there is no {test}" for test in sorted(gone))])
 
     return check
