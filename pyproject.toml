@@ -1,0 +1,70 @@
+[project]
+name = "agent-border-router"
+version = "0.1.0"
+description = "A border router for AI agents: a BGP style routing protocol for agent capabilities, with signed origins and paths"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "a2a-sdk[http-server]==1.4.1",
+    "anthropic==2.25.0",
+    "cryptography==51.0.1",
+    "dnspython==2.9.2",
+    "httpx==0.29.0",
+    "pydantic==2.14.4",
+    "pyyaml==6.0.5",
+    "typer==0.29.5",
+    "uvicorn==0.58.0",
+]
+
+[dependency-groups]
+dev = [
+    "hypothesis==6.179.0",
+    "mypy==2.5.0",
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "pytest-timeout==2.4.0",
+    "ruff==0.17.8",
+    "types-pyyaml==6.0.12.20261223",
+]
+draft = ["xml2rfc==3.35.0"]
+report = ["matplotlib==3.11.2"]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15"]
+build-backend = "uv_build"
+
+[tool.uv]
+exclude-newer = "2026-12-26T00:00:00Z"
+
+[tool.uv.build-backend]
+module-name = "abr"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+timeout = 60
+addopts = "-m 'unit or property' --strict-markers"
+markers = [
+    "unit: fast, needs nothing outside the repo",
+    "property: random inputs and random histories",
+    "dissector: needs tshark",
+    "local: child processes on loopback",
+    "interop: needs the outside tools in vendor/",
+    "lab: needs Docker and containerlab",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.mypy]
+strict = true
+files = ["src/abr"]
