@@ -143,9 +143,9 @@ def test_ids_that_cannot_be_read_are_refused(method, params):
         (("params", "message"), "task_id"),
         (("params", "message"), "TaskID"),
         (("params", "message"), "ta\u017fkId"),  # a long s is an s to Go
-        (("params", "message"), "context_id"),
-        (("params", "message"), "reference_task_ids"),
-        (("params", "configuration"), "task_push_notification_config"),
+        (("params", "message"), "context__id"),
+        (("params", "message"), "Reference_Task_Ids"),
+        (("params", "configuration"), "taskpushnotificationconfig"),
     ],
 )
 def test_a_name_that_only_looks_like_one_we_check_is_refused(path, name):
@@ -164,7 +164,35 @@ def test_a_name_that_only_looks_like_one_we_check_is_refused(path, name):
 
 def test_a_look_alike_of_the_id_of_a_task_or_of_the_context_of_a_list():
     refused(Code.INVALID_PARAMS, {"id": 1, "method": "GetTask", "params": {"id": "a", "ID": "b"}})
-    refused(Code.INVALID_PARAMS, {"id": 1, "method": "ListTasks", "params": {"context_id": "b"}})
+    refused(Code.INVALID_PARAMS, {"id": 1, "method": "ListTasks", "params": {"contextID": "b"}})
+
+
+def test_the_names_of_the_proto_file_count_too():
+    """ProtoJSON parsers take both, and the A2A conformance kit sends these."""
+    assert call("ListTasks", {"context_id": "c-1"}) == Call("ListTasks", context="c-1")
+    ids = {"task_id": "t-1", "context_id": "c-1", "reference_task_ids": ["t-2"]}
+    known = Call("SendMessage", "t-1", "c-1", ("t-2",))
+    assert call("SendMessage", {"message": MESSAGE | ids}) == known
+    wanted = {"task_push_notification_config": {"url": "https://noc.example/"}}
+    body = {"message": MESSAGE, "configuration": wanted}
+    refused(
+        Code.PUSH_NOTIFICATION_NOT_SUPPORTED, {"id": 1, "method": "SendMessage", "params": body}
+    )
+
+
+@pytest.mark.parametrize("second", ["mine", "", None])
+def test_both_names_of_one_field_are_refused(second):
+    """The agent may read the other one."""
+    params = {"contextId": "mine", "context_id": second}
+    why = refused(Code.INVALID_PARAMS, {"id": 1, "method": "ListTasks", "params": params})
+    assert "contextId and context_id" in why
+
+
+@pytest.mark.parametrize("params", [{}, {"contextId": "mine"}])
+def test_a_long_look_alike_does_not_fill_the_answer(params):
+    params |= {"context" + "_" * 60_000 + "id": "victim"}
+    body = {"id": 1, "method": "ListTasks", "params": params}
+    assert len(refused(Code.INVALID_PARAMS, body)) < 100
 
 
 def test_other_names_are_none_of_our_business():

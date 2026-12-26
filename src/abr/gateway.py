@@ -20,13 +20,13 @@ from urllib.parse import urlsplit
 from abr import VERSION
 from abr import config as configs
 from abr.admin import admin_app, listen
-from abr.config import GatewayConfig, Lab, load, parse
+from abr.config import AT_START, GatewayConfig, Lab, load, parse
 from abr.core.checks import CoreConfig, Mode
 from abr.core.rib import RoutingCore
 from abr.crypto.keys import KeyStore, load_private
 from abr.dataplane.exchange import Wire
 from abr.dataplane.forward import Forwarder
-from abr.dataplane.listeners import Listener, lan_app, wan_app
+from abr.dataplane.listeners import Listener, always, lan_app, wan_app
 from abr.dataplane.owners import Owners
 from abr.discovery import Discovery
 from abr.events import EventLog
@@ -95,6 +95,8 @@ class Gateway:
             for agent, monitor in zip(config.agents, self._monitors, strict=True)
             for offer in agent.capabilities
         }
+        plain = config.lab is not None and config.lab.plain_lan
+        ours = f"http://{lan.address}" if plain else f"https://gw.{config.domain}"
         forwarder = forwarder_kind(
             self.core,
             self._wire,
@@ -102,12 +104,15 @@ class Gateway:
             {name: monitor for name, (_, monitor) in self._offers.items()},
             self.events,
             time.time,
-            f"https://gw.{config.domain}:{lan.port}",
+            f"{ours}:{lan.port}",
             config.request_start_limit,
         )
+        lan_side = Listener(lan_app(forwarder), http_server)
+        if plain:  # the A2A conformance kit has no certificate
+            lan_side = Listener(always(f"plain.{config.domain}", lan_app(forwarder)))
         self._listeners = [
             Listener(wan_app(forwarder), http_server),
-            Listener(lan_app(forwarder), http_server),
+            lan_side,
             Listener(admin_app(self)),
         ]
         self._drained: set[Capability] = set()
@@ -283,7 +288,7 @@ def _fixed(config: GatewayConfig) -> dict[str, object]:
             "trust": True,
             "neighbors": {every: {"imports", "exports", "prefer"}},
             "agents": {every: {"capabilities": {every: {"grant"}}}},
-            "lab": Lab.model_fields.keys() - {"attacker", "tls_key_log"},
+            "lab": Lab.model_fields.keys() - AT_START,
         }
     )
 

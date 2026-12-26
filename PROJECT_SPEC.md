@@ -830,7 +830,7 @@ A sender does not queue messages. For each neighbor it keeps a list of capabilit
 | LAN, HTTPS 8443 | `https://gw.<domain>:8443/cap/<namespace>/<name>` | Clients with a certificate `*.<own domain>` |
 | WAN, HTTPS 8443 | `https://gw.<domain>:8443/fwd/<namespace>/<name>` | Configured neighbors, certificate `gw.<neighbor>` |
 
-`/.well-known/agent-card.json` below either URL returns the card. `GET /catalog` on the LAN side lists the names that have a valid route now, with their safe flag.
+`/.well-known/agent-card.json` below either URL returns the card. `GET /catalog` on the LAN side lists the names that have a valid route now, with their safe flag. A slash at the end of a URL does not matter, because some A2A clients add one.
 
 Which route a request uses:
 
@@ -856,6 +856,7 @@ Headers between gateways:
 5. Only these request headers are passed on: `Content-Type`, `Accept`, `A2A-Version`, `A2A-Extensions`, `traceparent`. Credentials of the client never leave its domain. Of the answer's headers these come back: `Content-Type`, `Cache-Control`, `A2A-Extensions`, `ABRP-Served-By`.
 6. The first gateway accepts only `SendMessage`, `SendStreamingMessage`, `GetTask`, `ListTasks`, `CancelTask` and `SubscribeToTask`. Methods about push notification configs get -32003, `GetExtendedAgentCard` gets -32004, everything else gets -32601.
 7. The JSON-RPC body is passed on byte for byte. Streams are passed on as they arrive.
+8. A gateway and an agent read the same octets with two different parsers, and both have to see the same task. So a gateway takes the fields it needs under their name in JSON or in A2A's proto file (`contextId`, `context_id`), as the SDK does. Two names of one field, a name that appears twice, and a name that only looks like one of these (`taskID`) get an error.
 
 ### 3.20 Failures, retries and error codes
 
@@ -1616,7 +1617,7 @@ When a request comes in, the attacker counts it (`seen`), and agent-rogue answer
 
 `abr lab fault H1` and the others start an attack and return when gw-noc has heard the lie. `abr attack stop` ends it, and `abr reload` or `abr lab heal` set all switches back to what the file says.
 
-The lab switches, all under `lab:`. `attacker` and `tls_key_log` need a restart, the others can change at any time (`abr switch`), and then the gateway judges every stored route again:
+The lab switches, all under `lab:`. `attacker`, `tls_key_log` and `plain_lan` need a restart, the others can change at any time (`abr switch`), and then the gateway judges every stored route again:
 
 | Switch | Values | Used for |
 |---|---|---|
@@ -1633,7 +1634,7 @@ The lab switches, all under `lab:`. `attacker` and `tls_key_log` need a restart,
 | `extra` | a number, 0 | C1: so many more names, `.x0`, `.x1` and so on below each own capability whose grant allows one label more |
 | `longest_match_everywhere` | true, false | H5: IP style lookup at every hop |
 | `tls_key_log` | file | Wireshark |
-| `plain_lan` | true, false | HTTP without TLS on the LAN side for the A2A conformance kit, which has no client certificates |
+| `plain_lan` | true, false | HTTP without TLS on the LAN side, for the A2A conformance kit, which has no client certificate. Everybody who comes is the client `plain.<own domain>` |
 
 **The baselines** (`abr.lab.baselines`) are two more subclasses of the same kind, one step above the attack tool. With `static` and `directory` a gateway does not ask its routes. The first gateway takes the provider from the list. Every gateway then looks in a table that never changes: a neighbor is reached directly, and everybody else through the own provider, as with a default route. The first gateway still tries four times, still sends `ABRP-Origin`, and still says `OUTCOME_UNKNOWN` when it cannot know. Nobody has signed the digest of the agent card, so the card is not checked. All sessions are closed in B1 and B2, so nobody can help with a route.
 

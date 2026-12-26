@@ -6,6 +6,7 @@ import signal
 import socket
 import subprocess
 
+import httpx
 import pytest
 import yaml
 from lab import ABR, APPLY, DIAG, Lab, host, lan
@@ -110,6 +111,23 @@ async def test_what_it_gets_from_its_file(tmp_path, certificates, monkeypatch):
     keys = (tmp_path / "keys").read_text()
     # A session, a request from outside and one to the agent
     assert keys.count("CLIENT_TRAFFIC_SECRET_0") >= 3
+
+
+async def test_a_lan_side_for_clients_without_a_certificate(tmp_path, certificates, monkeypatch):
+    monkeypatch.setenv("ABR_LAB", "1")
+    lab = Lab(tmp_path, certificates, EAST, NOC)
+    lab.change(NOC, lab={"plain_lan": True})
+    ours, theirs = f"http://{lan(NOC)}:8443", f"http://{address(NOC)}:8443"
+    async with lab, httpx.AsyncClient(trust_env=False, headers={"A2A-Version": "1.0"}) as client:
+        card = (await client.get(f"{ours}/cap/{APPLY}/.well-known/agent-card.json")).json()
+        [url] = [interface["url"] for interface in card["supportedInterfaces"]]
+        assert url == f"{ours}/cap/{APPLY}"
+        answer = await client.post(url, content=rpc("SendMessage", message()))
+        assert answer.json()["result"]["task"]["status"]["state"] == "TASK_STATE_COMPLETED"
+        with pytest.raises(httpx.TransportError):  # the side of the neighbors is as always
+            await client.post(f"{theirs}/fwd/{APPLY}", content=rpc("SendMessage", message()))
+        async with lab.admin(NOC) as admin:  # nothing that `abr lab heal` could undo
+            assert (await admin.get("/summary")).json()["lab"] == {}
 
 
 async def test_too_many_routes_from_one_neighbor(tmp_path, certificates):

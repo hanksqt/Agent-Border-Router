@@ -167,8 +167,11 @@ class Agent(Section):
         return url.hostname or "", url.port or 443
 
 
+AT_START = {"attacker", "tls_key_log", "plain_lan"}  # these switches need a restart
+
+
 class Lab(Section):
-    """Switches for experiments (Section 4.16). The last two need a restart."""
+    """Switches for experiments (Section 4.16)."""
 
     mode: Mode = Mode.PATH
     leak_check: bool = True
@@ -183,6 +186,7 @@ class Lab(Section):
     extra: int = Field(default=0, ge=0, le=10_000)  # names below ours, if the grant allows them
     attacker: bool = False
     tls_key_log: Path | None = None
+    plain_lan: bool = False  # HTTP on the LAN side, and whoever comes is a client
 
     @model_validator(mode="after")
     def _only_in_the_lab(self) -> Self:
@@ -197,9 +201,7 @@ class Lab(Section):
 
     def changed(self) -> dict[str, Any]:
         """The switches that make this gateway do something else than a normal one."""
-        return self.model_dump(
-            mode="json", exclude_defaults=True, exclude={"attacker", "tls_key_log"}
-        )
+        return self.model_dump(mode="json", exclude_defaults=True, exclude=AT_START)
 
 
 class GatewayConfig(Section):

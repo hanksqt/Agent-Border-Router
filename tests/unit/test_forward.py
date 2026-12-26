@@ -192,6 +192,14 @@ async def test_a_url_without_a_capability(stage, name):
     assert error_of(await stage.client("SendMessage", message(), name)) == Code.NO_ROUTE
 
 
+async def test_a_slash_at_the_end_of_the_url_does_not_matter(stage):
+    """An HTTP client that joins the URL of the card with a path of its own adds one."""
+    async with stage.hop(EAST, says(done())) as east:
+        response = await stage.client("SendMessage", message(), f"{FASTER}/")
+    assert "result" in response.json()
+    assert east.asked[0].headers["abrp-requested"] == str(FASTER)
+
+
 # The table of Section 3.20, row by row
 
 

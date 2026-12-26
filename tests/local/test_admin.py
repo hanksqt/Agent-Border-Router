@@ -449,6 +449,7 @@ async def test_switches_stay_until_they_change(switchable):
         ({"attack": "H1"}, "this gateway has no attack tool, its file does not say attacker: true"),
         ({"attacker": True, "attack": "H1"}, "only a restart can change: lab"),
         ({"tls_key_log": "keys.txt"}, "only a restart can change: lab"),
+        ({"plain_lan": True}, "only a restart can change: lab"),
         ({"imports": {HUB: ["*"], "x.example": ["*"]}}, "lab.imports: x.example is no neighbor"),
         (["mode"], "expected an object with the switches to change"),
     ],

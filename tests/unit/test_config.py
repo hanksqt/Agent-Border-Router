@@ -341,6 +341,7 @@ def test_lab_switches_need_the_lab(read, monkeypatch):
     assert (lab.mode, lab.leak_check, lab.tls_key_log) == (Mode.OFF, False, Path("keys.txt"))
     lab = read(lab={}).lab
     assert (lab.mode, lab.leak_check, lab.tls_key_log) == (Mode.PATH, True, None)
+    assert not lab.plain_lan
     with pytest.raises(ValueError, match="lab.mode"):
         read(**{"lab.mode": "maybe"})
 

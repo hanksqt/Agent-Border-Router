@@ -13,7 +13,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
-from starlette.types import ASGIApp
+from starlette.types import ASGIApp, Receive, Scope, Send
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from abr.dataplane import cards
@@ -45,8 +45,18 @@ def _routes(forwarder: Forwarder, path: str, side: Side) -> list[Route]:
     # Names contain a slash, so the longer path comes first
     return [
         Route(path + "/{name:path}" + cards.PATH, on(forwarder.card), methods=["GET"]),
+        Route(path + "/{name:path}/", on(forwarder.handle), methods=["POST"]),  # some clients add /
         Route(path + "/{name:path}", on(forwarder.handle), methods=["POST"]),
     ]
+
+
+def always(name: str, app: ASGIApp) -> ASGIApp:
+    """The same app for clients without a certificate. They all have this name."""
+
+    async def named(scope: Scope, receive: Receive, send: Send) -> None:
+        await app({**scope, "state": {"peer": name}}, receive, send)
+
+    return named
 
 
 class _WithPeer(H11Protocol):

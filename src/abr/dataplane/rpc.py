@@ -20,6 +20,7 @@ STREAMS = ("SendStreamingMessage", "SubscribeToTask")
 _ABOUT_A_TASK = ("GetTask", "CancelTask", "SubscribeToTask")
 _MAX_ID = 256  # characters. The gateway remembers thousands of them
 _LINE_END = re.compile(rb"\r\n|\r|\n")
+_CAPITAL = re.compile("[A-Z]")
 
 type _Fields = dict[str, Any]
 
@@ -129,11 +130,14 @@ def _id(fields: _Fields, name: str) -> str | None:
 
 
 def _get[T](fields: _Fields, name: str, kind: type[T]) -> T | None:
-    """One field. An empty text counts as none, as in protobuf."""
-    for other in fields:
-        if other != name and alike(other, name):
-            raise Failed(Code.INVALID_PARAMS, f"{other[:40]} is not a name in A2A, use {name}")
-    value = fields.get(name)
+    """One field, also under its name in A2A's proto file. An empty text is none, as in protobuf."""
+    found = [other for other in fields if alike(other, name)]
+    if len(found) > 1:
+        both = " and ".join(other[:40] for other in found[:2])
+        raise Failed(Code.INVALID_PARAMS, f"{both} are one field")
+    if found and found[0] not in (name, _CAPITAL.sub(r"_\g<0>", name).lower()):
+        raise Failed(Code.INVALID_PARAMS, f"{found[0][:40]} is not a name in A2A, use {name}")
+    value = fields[found[0]] if found else None
     if value is None or value == "":
         return None
     if not isinstance(value, kind):
