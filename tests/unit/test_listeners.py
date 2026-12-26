@@ -86,6 +86,21 @@ async def test_a_client_that_sends_everything_before_it_listens(stage, certifica
     assert answer.startswith(b"HTTP/1.1 413")
 
 
+async def test_a_client_that_hangs_up_while_it_sends(stage, certificates, caplog):
+    """That is no mistake of ours, so there is no traceback, or anybody could fill our log."""
+    tls = context(client_context, certificates, "noc-ops.noc.example", "http/1.1")
+    head = f"POST {URL} HTTP/1.1\r\nhost: x\r\ncontent-length: 100\r\n\r\n"
+    async with stage.hop(EAST, says(done())) as east, stage.listening() as client:
+        name = "gw.noc.example"
+        _, writer = await asyncio.open_connection(*client.place, ssl=tls, server_hostname=name)
+        writer.write(f"{head}not even half".encode())
+        state = client.listener.server_state
+        await until(lambda: state.tasks)
+        writer.close()
+        await until(lambda: not (state.tasks or state.connections))
+    assert (east.asked, [one.getMessage() for one in caplog.records]) == ([], [])
+
+
 def test_the_client_gives_up_an_idle_connection_first():
     """Watch out 3 of Phase 6: a request must not go into a connection that is being closed."""
     server = listeners.Listener(None).config.timeout_keep_alive

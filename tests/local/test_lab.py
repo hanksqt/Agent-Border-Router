@@ -78,8 +78,9 @@ def test_up(lab):
     assert all(os.getsid(pid) == pid for pid in lab.processes())  # they outlive our terminal
 
 
-def test_up_after_one_that_was_interrupted(lab):
+def test_up_after_one_that_was_interrupted(healthy):
     """Some roles run, and one of the gateways does not answer yet."""
+    lab = healthy
     lab.down()
     lab.start("dns")
     where = str(lab.lab.dns.loopback), lab.lab.dns.loopback_port

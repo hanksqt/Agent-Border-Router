@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from typing import Literal, Protocol
 
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.types import Receive, Scope, Send
 
@@ -123,7 +123,10 @@ class Forwarder:
     async def handle(self, request: Request, side: Side) -> Response:
         """A POST to /cap on the LAN side or to /fwd on the WAN side."""
         received = self._clock()
-        body = await _body(request)
+        try:
+            body = await _body(request)
+        except ClientDisconnect:
+            return Response(status_code=400)  # nobody reads it, the client has hung up
         if body is None:
             return Response("the request has more than 1 MiB\n", 413)
         capability, id = request.path_params["name"], None
