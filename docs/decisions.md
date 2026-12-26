@@ -126,7 +126,7 @@ The lab in containers, one run of each scenario at commit `2975269`, 100 request
 | H3 | 100 | 100 | 100 | 0 | `route_leak` |
 | H3b | - | - | 100 | 0 | `direction_mismatch` |
 
-- H4: gw-hub kept the withdrawal to itself, and the dead route disappeared after 56.7 s. That was 60 s after west had sent it for the last time. 96 of 100 requests failed, 95 of them with `NO_ROUTE` from gw-west, because agent-west is the only one that does this work.
+- H4: gw-hub kept the withdrawal to itself, and the dead route disappeared after 56.7 s. That was 60 s after west had sent it for the last time. 96 of 100 requests failed, 95 of them with `NO_ROUTE` from gw-hub, because agent-west is the only one that does this work.
 - H5: gw-hub believed gw-rogue, and still 0 requests went there. When hub looks for the longest name itself, as an IP router does, it is 100 of 100, although gw-noc has refused the route.
 - H6: 0 without a single signature check, because the import list for rogue only allows `rogue.example/`.
 - H7: `abr noc load` got no card and sent nothing.
