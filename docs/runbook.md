@@ -90,6 +90,42 @@ make scenarios BACKEND=clab GROUP=faults N=1
 
 Each run writes its requests, events and executions into a folder in `runs/`, and prints one line with the result and the limit. All 11 together take about 5 minutes.
 
+## Attack
+
+gw-rogue and gw-hub have the attack tool. It lets them lie to their neighbors, and `heal` ends it:
+
+```
+uv run abr lab fault H1 --backend clab
+abr_on gw-noc show routes
+uv run abr lab heal --backend clab
+```
+
+| ID | What happens |
+|---|---|
+| H1 | gw-rogue offers a more specific name than east, with a grant that it signed itself |
+| H1b | The same with a copy of east's grant |
+| H2, H2c | gw-rogue invents a path to east |
+| H2b | gw-rogue removes the hop of hub from a real path |
+| H3, H3b | gw-rogue passes a route of its provider on to its peer |
+| H4 | gw-hub tells nobody that agent-west is gone |
+| H7 | gw-hub changes the cards of agents |
+
+gw-noc refuses all of them except H4, where the route ends with its lifetime. To see an attack work, switch the checks off first:
+
+```
+abr_on gw-noc switch mode=off leak_check=false
+```
+
+`abr switch` without a value shows all switches, and `abr reload` sets them back to what the file says. `uv run abr lab status --backend clab` names every gateway whose switches are not normal. The modes are in Section 3.13 of `PROJECT_SPEC.md`.
+
+The same under load, each attack with and without the defense:
+
+```
+make scenarios BACKEND=clab GROUP=attacks N=1
+```
+
+A gateway outside the lab cannot do any of this. It refuses a file with a `lab` section unless `ABR_LAB=1` is in its environment.
+
 ## Take an agent out of service
 
 Drain it first. The gateway withdraws what the agent offers, and requests that are already on their way are still served.
@@ -116,7 +152,7 @@ abr_on gw-noc neighbor open rogue.example
 
 All routes from that neighbor are gone at once, and it stays that way until you open it again.
 
-A gateway does not write down what you did with `drain` and `shut`. After a restart it follows its configuration file again.
+A gateway does not write down what you did with `drain`, `shut` and `switch`. After a restart it follows its configuration file again.
 
 ## Replace a grant
 

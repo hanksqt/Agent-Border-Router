@@ -2936,7 +2936,7 @@ Thumbs.db
 | Client name is always None | uvicorn does not pass on peer certificates | Phase 6, step 1 |
 | NOTIFICATION 2/11 | Both sides claim the same role | `local_role` is what **we** are to them |
 | Session is up, but no routes arrive | Import or export list missing, so everything is denied | `abr show routes` shows `policy_denied` on the receiver. On the sender check the export list |
-| All routes refused with `grant_expired` | Grants live 24 hours | `make lab-gen`, then restart the roles |
+| All routes refused with `grant_expired` | Grants live 24 hours | `make lab-down lab-gen lab-up` |
 | `from_future` or `expired` on fresh routes | Clocks differ, only possible between machines | Same clock in all containers. Check WSL's clock after the laptop slept |
 | `CARD_DIGEST_MISMATCH` for a second after an agent restart | New card, old route still on its way | Normal, the gateway asks again. If it stays, the card changes on every fetch |
 | `OUTCOME_UNKNOWN` now and then without any fault | Idle connection closed by the server while the client reuses it | Phase 6, watch out 3 |
