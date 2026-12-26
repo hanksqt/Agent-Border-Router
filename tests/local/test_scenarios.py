@@ -2,6 +2,8 @@
 
 import json
 import socket
+import time
+from pathlib import Path
 
 import pytest
 from labs import own_lab
@@ -82,12 +84,19 @@ def test_a_run_and_its_four_files(lab, tmp_path):
     assert lab.missing() == []
 
 
-def test_what_a_frozen_agent_does_after_the_healing_counts_too(lab, tmp_path):
-    record = run(lab, tmp_path, scenario("F2", seconds=4, at_least={"unknown": 1}))
-    assert verdict(record)[0], verdict(record)
-    unknown = {one["message"] for one in lines(tmp_path, "requests") if one["error"]}
-    began = {one["message"]: one["t"] for one in lines(tmp_path, "executions")}
-    assert any(began[message] > record["healed"] for message in unknown & began.keys())
+def test_what_an_agent_does_during_the_healing_counts_too(lab, tmp_path, monkeypatch):
+    """A frozen one does what it had received only when it goes on."""
+    file = Path(lab.commands["agent-east"][-1]).with_name("executions.jsonl")
+    heal, before = lab.heal, len(list(jsonl.read(file)))
+
+    def and_one_message_again():
+        if done := list(jsonl.read(file))[before:]:
+            jsonl.write(file, [done[0] | {"t": time.time()}])
+        return heal()
+
+    monkeypatch.setattr(lab, "heal", and_one_message_again)
+    record = run(lab, tmp_path, scenario("F8", drops=EAST_ENDS[:1], at_most={"twice": 0}))
+    assert verdict(record) == (False, "twice is 1, the limit is 0")
 
 
 def test_second_messages(lab, tmp_path):
