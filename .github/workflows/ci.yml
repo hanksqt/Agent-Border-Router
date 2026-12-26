@@ -48,3 +48,24 @@ jobs:
         run: sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y tshark
       - run: uv sync --locked
       - run: make test-dissector
+
+  model:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: "3.14.11"
+          enable-cache: true
+      - name: Install Java
+        run: sudo apt-get update && sudo apt-get install -y default-jre-headless
+      - run: uv sync --locked
+      - run: make tools-tla
+      - name: Quick set on every push
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        run: make tla
+      - name: Full set weekly and on demand
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: make tla-full

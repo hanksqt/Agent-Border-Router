@@ -1,7 +1,8 @@
 UV ?= uv
 
 .DEFAULT_GOAL := help
-.PHONY: help setup tools tools-coredns tools-tla tools-tck lint test test-dissector check-all
+.PHONY: help setup tools tools-coredns tools-tla tools-tck lint test test-dissector tla tla-full \
+	clean check-all
 
 help: ## show this list
 	@grep -hE '^[a-zA-Z0-9%-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 18
@@ -25,6 +26,14 @@ test: ## unit and property tests (no Docker, no lab, no key)
 
 test-dissector: ## golden captures read by TShark with wireshark/abrp.lua (needs tshark)
 	$(UV) run pytest -q -m dissector
+
+tla: ## the 8 quick TLA+ models, about half a minute (needs java and make tools-tla)
+	@$(UV) run python -m abr.checks.p4
+
+tla-full: check-p4 ## all 10 TLA+ models
+
+clean: ## remove build/, run/local/ and TLC's files, never .secrets/ or runs/
+	rm -rf build run/local tla/states tla/*_TTrace_*
 
 check-p%: ## acceptance check of one phase, for example make check-p0
 	@$(UV) run python -m abr.checks p$*

@@ -246,7 +246,7 @@ I built a throwaway prototype of the whole protocol to check that this design ho
 |---|---|---|
 | Message formats and signatures (3.4 to 3.10) | Verified | Every message type round trips. Test vectors in Section 3.27. Copied grant, shortened path, changed flag, changed card digest, changed direction and a route shown to the wrong domain are all refused |
 | Routing core (3.13 to 3.17) | Verified as logic | 1,500 random runs with 170,941 messages, agent flaps, link cuts, clock jumps and piled up updates. All properties of Section 7.2 held. 8 planted bugs: 6 caught by the random test, 2 need the directed tests of Phase 5 |
-| Design (7.2) | Verified | TLC from tla2tools 1.8.0 on Java 25: the largest run covers 1,363,481 distinct states with a lying domain |
+| Design (7.2) | Verified | TLC from tla2tools 1.8.0 on Java 25: the largest run covers 488,740 distinct states with a lying domain |
 | Sessions and mutual TLS (3.3, 3.11) | Verified | Including the traps in Section 2.7: a refused client certificate and a wrong ALPN both look like an open connection |
 | A2A forwarding (3.19 to 3.22) | Verified | Unmodified a2a-sdk 1.4.1 client and server: unary, streaming, input required, continue, get, list. Two clients behind one gateway cannot see each other's tasks |
 | Unknown outcomes (3.20, 3.21) | Verified in the sandbox | Gateway killed and restarted, 4 runs: 10 of 10 unknown outcomes settled by asking, 0 executed twice. Link cut for 14 s, 2 runs: without the start limit abandoned changes ran 26 s after they were sent, with it 0 |
@@ -1990,13 +1990,13 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
    4. A configuration that must fail and passes is as bad as the opposite. It means the model cannot see the problem.
    5. Fairness only for sending, receiving and healing. Failures and lies must never be forced to happen.
    6. `CHECK_DEADLOCK FALSE`, because a network at rest has no next step.
-   7. Give Java 4 GB with `-Xmx4g` and use `-workers auto -cleanup`.
-6. **Check:** `make check-p4` (about 4 minutes with 2 CPUs, the counts are mine and may differ if your model is written differently)
+   7. Give Java 4 GB with `-Xmx4g` and use `-workers auto`. Give each run its own `-metadir`: `-cleanup` also deletes the files of a run that is still going [tested].
+6. **Check:** `make check-p4` (about 1 minute with 8 CPUs)
    ```
    PASS tla.honest: holds, <43,202> states, <16> s
    PASS tla.flat: holds, <14,888> states, <6> s
-   PASS tla.attack: holds, <521,140> states, <37> s
-   PASS tla.rogue: holds, <1,363,481> states, <148> s
+   PASS tla.attack: holds, <121,797> states, <4> s
+   PASS tla.rogue: holds, <488,740> states, <28> s
    PASS tla.gadget_bound: settles, <1,331> states
    PASS tla.flat_noloop: LoopFreePaths violated as expected
    PASS tla.rogue_off: NoTrafficToRogue violated as expected, path <rogue>
@@ -2402,7 +2402,7 @@ Steps:
 | Flip | An agent dies or comes back, up to a limit | No |
 | Cut | A session ends, both directions lose everything | No |
 | Heal | A session comes back | Yes |
-| Lie | The rogue sends any path that ends with itself. It verifies only if the rogue really received exactly the part before its own hop | No |
+| Lie | The rogue sends any path that ends with itself. It verifies only if the rogue really received exactly the part before its own hop. When signatures are checked, everything it invents is refused in the same way, so one invented path per origin stands for all of them | No |
 
 The best route and the export decision are functions of the state, written as in Sections 3.14 and 3.15. When signatures are off, the receiver has to believe any direction the rogue claims.
 
@@ -2412,22 +2412,23 @@ Properties:
 |---|---|---|
 | `LoopFreePaths` | No honest domain ever uses a path that contains itself or any domain twice | Always |
 | `AuthorizedOrigin` | With grants checked, every stored route starts at an authorized origin | Always |
-| `QuietDelivers` | When nothing is on its way, following the best routes from any domain ends at the agent | Always |
-| `QuietNoStale` | When nothing is on its way, no route points to a dead agent | Always |
+| `QuietDelivers` | When nothing is on its way from an honest domain, following the best routes from any domain ends at the agent | Always |
+| `QuietNoStale` | At that point no route points to a dead agent | Always |
+| `QuietReaches` | At that point every domain that may have a route has one. Without this, a model in which nobody accepts anything passes | Always |
 | `NoTrafficToRogue` | No honest domain ever picks the rogue as next hop | Always |
 | `Converges` | Once flips and cuts stop, the routes settle for good | Some day, with fairness |
 
 **Model 2, `PolicyGadget`:** three lateral peers around one origin that is a customer of all three. In the free variant each prefers the path through its neighbor. In the bound variant the direct customer route wins and peer routes are not passed on. It has one property, `Converges`.
 
-Configurations and expected results (my run, 2 workers):
+Configurations and expected results (`attack` and `rogue` with 8 workers, the others from my first version with 2):
 
 | Name | Setup | Must | Distinct states | Time |
 |---|---|---|---|---|
 | `honest` | noc, east, west, hub. 2 flips, 1 cut | Hold all, with `Converges` | 43,202 | 16 s |
 | `flat` | 4 domains in a triangle with a tail, no relationships, so only the loop checks protect it. 3 flips, 1 cut | Hold all, with `Converges` | 14,888 | 6 s |
 | `flat_noloop` | The same without the loop checks at sender and receiver | Break `LoopFreePaths` | 135 | 1 s |
-| `attack` | noc, east, hub, rogue. 1 flip, 1 cut, 2 lies | Hold all | 521,140 | 37 s |
-| `rogue` | All 5 domains. 1 flip, 1 lie | Hold all | 1,363,481 | 148 s |
+| `attack` | noc, east, hub, rogue. 1 flip, 1 cut, 2 lies | Hold all | 121,797 | 4 s |
+| `rogue` | All 5 domains. 1 flip, 1 lie | Hold all | 488,740 | 28 s |
 | `rogue_off` | All 5, no signature checks, 1 lie | Break `NoTrafficToRogue` with path rogue | 184 | 1 s |
 | `rogue_origin` | All 5, only grants checked, 1 lie | Break it with path east, rogue | 256 | 1 s |
 | `rogue_noleak` | All 5, signatures but no leak check, 1 cut, 1 lie | Break it with path east, hub, rogue | 17,982 | 3 s |
@@ -2761,7 +2762,7 @@ Replace the brackets with the medians from `REPORT.md`. The values here are from
 
 1. Designed ABRP, a BGP style routing protocol for AI agents, and built its border router in Python. When a partner's agent dies, requests move to another company's agent in [0.1] s, and after a silent link cut in [1.2] s.
 2. Signed route origins and paths with Ed25519, the way RPKI and BGPsec do for IP routes, and took hijacked requests from [100] of 100 to 0 in a 12 node Containerlab lab with a hostile domain.
-3. Checked the protocol in TLA+ before writing code ([1.4] million states), wrote a Wireshark dissector for it, and ran the official A2A conformance kit through three domains with no new failures.
+3. Checked the protocol in TLA+ before writing code ([0.5] million states in the largest run), wrote a Wireshark dissector for it, and ran the official A2A conformance kit through three domains with no new failures.
 
 ### 8.5 Interview talking points
 
