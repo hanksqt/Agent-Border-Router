@@ -1412,7 +1412,7 @@ One YAML file, `/etc/abr/gateway.yaml`, checked with pydantic. Unknown keys are 
 | `state_dir` | `/var/lib/abr` | Holds the file of remembered tasks and contexts, mode 0600 |
 | `admin_socket` | `/run/abr/admin.sock` | Mode 0600 |
 | `event_log` | standard output | File for the event log |
-| `lab` | none | Switches of 4.16. Refused unless the environment variable `ABR_LAB=1` is set |
+| `lab` | none | Switches of 4.16. Refused unless the environment variable `ABR_LAB=1` is set. Only a gateway with this section loads `abr.lab.attacks` |
 
 Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name that may ask, all others get HTTP 403), `address`, `port` (9443), `tls` as above, `executions`, the file for the execution log, and `tasks`, the file that keeps its tasks (Section 3.20). Clients read `/etc/abr/client.yaml`: `gateway` (its name), `port` (8443), `tls`, and `address`, which replaces the lookup of the name. In Containerlab the event log is `/var/log/abr/events.jsonl`.
 
@@ -1433,11 +1433,12 @@ Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name 
 | `abr key new`, `abr grant issue`, `abr grant show` | Key and grant files |
 | `abr lab gen` | Section 4.8. Refused while one of the two labs uses these files |
 | `abr lab up`, `abr lab down` | With `--backend local` or `--backend clab`. `up` starts only what does not run, makes a lab first if there is none, deploys the containers if they do not all run, and returns when the lab is healthy: every session of 4.5 is established and gw-noc has exactly the four routes |
-| `abr lab status` | Every role, and what is wrong with sessions and routes. Exit code 2 if the lab is not healthy |
-| `abr lab fault ID`, `abr lab heal` | Section 4.15 |
+| `abr lab status` | Every role, and what is wrong with sessions and routes. Also routes that gw-noc refuses, and gateways with other switches than normal. Exit code 2 if the lab is not healthy |
+| `abr lab fault ID`, `abr lab heal` | Sections 4.15 and 4.16 |
 | `abr lab scenario ID...` | Runs scenarios of `lab/scenarios.yaml`, writes run records (4.13) and prints `PASS` or `FAIL` with the numbers. `--group` takes all scenarios of a group, with its limits. `--repeat N` gives N runs of each that count. Exit code 1 if a limit was missed |
 | `abr lab capture` | Records what gw-noc exchanges with other domains, on eth1 of inet. `--seconds` 10, `--out` run/capture.pcapng, with the TLS keys inside. All sessions of gw-noc begin anew first, because TLS 1.3 cannot be decrypted without the handshake. Only in containers |
-| `abr attack KIND` | Section 4.16, only with `ABR_LAB=1` |
+| `abr switch [NAME=VALUE]...` | Changes lab switches (4.16) until the next `abr reload`, as in `abr switch mode=off leak_check=false`. Without a value it shows them |
+| `abr attack KIND`, `abr attack stop` | Section 4.16, only with `ABR_LAB=1` |
 | `abr noc send CAPABILITY TEXT`, `abr noc ticket TEXT` | The client side: one request, a ticket. Every request gets its own context id, which is printed first. Exit code 1 means that it was not done, and 3 that nobody can say |
 | `abr noc load CAPABILITY` | Requests at fixed times: `--rate` 20 per second, `--seconds` 12, `--work` 0.02 seconds each. With `--pause S` every task gets a second message S seconds after the first. Prints a line of `requests.jsonl` (4.13) for each message when its outcome is known |
 | `abr noc ask CAPABILITY CONTEXT` | What happened to a request with an unknown outcome (the steps in 3.20). Exit code 3 means that nobody can say yet |
@@ -1452,9 +1453,9 @@ $ abr show routes
  !   netops.example/change.apply.srlinux  rogue.example  rogue.example                              grant_unknown_key
 ```
 
-The admin API is HTTP with JSON on the unix socket: `GET /summary`, `/routes`, `/route/<capability>`, `/catalog`, and `POST /drain`, `/undrain`, `/neighbor`, `/reload`, `/lab`. The CLI is only a client of it. It finds the socket with `--socket` or `ABR_ADMIN_SOCKET`, otherwise at `/run/abr/admin.sock`. Paths in the API start with the origin, as on the wire and in the event log; the CLI turns them around.
+The admin API is HTTP with JSON on the unix socket: `GET /summary`, `/routes`, `/route/<capability>`, `/catalog`, `/lab`, and `POST /drain`, `/undrain`, `/neighbor`, `/reload`, `/lab`. `POST /lab` takes the switches that change and answers with all of them, and `/summary` names those that are not normal. The CLI is only a client of it. It finds the socket with `--socket` or `ABR_ADMIN_SOCKET`, otherwise at `/run/abr/admin.sock`. Paths in the API start with the origin, as on the wire and in the event log; the CLI turns them around.
 
-What the operator changes with `drain`, `undrain`, `shut` and `open` is not written down anywhere. After a restart a gateway follows its file again.
+What the operator changes with `drain`, `undrain`, `shut`, `open`, `switch` and `attack` is not written down anywhere. After a restart a gateway follows its file again.
 
 ### 4.13 Event log and run records
 
@@ -1479,6 +1480,7 @@ Every gateway writes one JSON object per line. All have `t` (seconds since 1970,
 | `asked_again` | `capability`, `first`, `then` | Retry after an unknown outcome of a safe capability |
 | `owner_file_failed` | `error` | The memory of 3.21 could not be written |
 | `drain`, `undrain`, `reloaded` | `capabilities` | Operator |
+| `switched` | The lab switches that changed | Operator |
 
 `path` starts with the origin, as on the wire. Task ids, message texts and keys never go into the log.
 
@@ -1606,8 +1608,11 @@ More lab switches, all under `lab:`:
 
 | Switch | Values | Used for |
 |---|---|---|
+| `attacker` | true, false | Without it `attack` is refused |
+| `attack` | one of the IDs above | All attacks |
 | `mode` | `off`, `origin`, `path` | Attack table |
 | `leak_check` | true, false | H3 |
+| `imports` | a list for each neighbor | H6: instead of its import list |
 | `next_hop_source` | `abrp`, `static`, `directory` | Baselines B1 and B2 |
 | `directory_ttl` | seconds | B2 |
 | `naive_retry` | true, false | D1: retries after an unknown outcome even when not safe |

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, Protocol, c
 
 import typer
 
-from abr import LabNotReady
+from abr import LabNotReady, in_the_lab
 from abr.ask import ask
 from abr.crypto import grant as grants
 from abr.crypto import keys
@@ -222,6 +222,46 @@ def reload(socket: Socket = ADMIN_SOCKET) -> None:
         names = ask(socket, "POST", "/reload")["capabilities"]
         same = "reloaded, the best routes are the same"
         typer.echo("\n".join(f"changed: {name}" for name in names) or same)
+
+
+@app.command()
+def switch(
+    changes: Annotated[
+        list[str] | None, typer.Argument(metavar="[NAME=VALUE]...", help="As in mode=off.")
+    ] = None,
+    socket: Socket = ADMIN_SOCKET,
+) -> None:
+    """Show the lab switches of a gateway (Section 4.16), or change some until `abr reload`."""
+    with _one_line_errors():
+        wanted = dict(map(_switched, changes or []))
+        for name, value in ask(socket, "POST" if wanted else "GET", "/lab", **wanted).items():
+            typer.echo(f"{name}={value if isinstance(value, str) else json.dumps(value)}")
+
+
+def _switched(text: str) -> tuple[str, object]:
+    name, equals, value = text.partition("=")
+    if not equals:
+        raise ValueError(f"{text!r} is not NAME=VALUE")
+    try:
+        return name, json.loads(value)
+    except ValueError:  # as in mode=off
+        return name, value
+
+
+@app.command()
+def attack(
+    kind: Annotated[str, typer.Argument(help="As in Section 4.16, for example H1. Or stop.")],
+    socket: Socket = ADMIN_SOCKET,
+) -> None:
+    """Let a gateway of the lab lie to its neighbors.
+
+    Needs ABR_LAB=1 in the environment, and a gateway whose file says attacker: true.
+    """
+    with _one_line_errors():
+        if not in_the_lab():
+            raise ValueError("attacks need ABR_LAB=1 in the environment")
+        ask(socket, "POST", "/lab", attack=None if kind == "stop" else kind)
+        typer.echo("no attack" if kind == "stop" else f"{kind} is on, until: abr attack stop")
 
 
 def _show_candidate(one: dict[str, Any]) -> None:

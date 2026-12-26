@@ -421,6 +421,44 @@ def test_what_changes_something_is_a_post(abr, gateway, argv, asked):
     assert gateway.asked == [("POST", *asked)]
 
 
+def test_the_lab_switches_are_shown_as_they_are_typed(abr, gateway):
+    switches = {"mode": "off", "leak_check": False, "imports": {"e.example": ["*"]}, "attack": None}
+    gateway.answer = 200, switches
+    shown = 'mode=off\nleak_check=false\nimports={"e.example": ["*"]}\nattack=null\n'
+    assert abr("switch").output == shown
+    assert abr("switch", *shown.splitlines()).output == shown
+    assert gateway.asked == [("GET", "/lab", {}), ("POST", "/lab", switches)]
+
+
+@pytest.mark.parametrize("argv", [["mode"], ["mode=off", "leak_check"], [""]])
+def test_a_switch_needs_a_value(abr, gateway, argv):
+    done = abr("switch", *argv)
+    assert (done.exit_code, done.stderr) == (1, f"error: {argv[-1]!r} is not NAME=VALUE\n")
+    assert gateway.asked == []
+
+
+def test_attacks_begin_and_end(abr, gateway, monkeypatch):
+    gateway.answer = 200, {}
+    monkeypatch.setenv("ABR_LAB", "1")
+    assert abr("attack", "H1").output == "H1 is on, until: abr attack stop\n"
+    assert abr("attack", "stop").output == "no attack\n"
+    asked = [("POST", "/lab", {"attack": kind}) for kind in ("H1", None)]
+    assert gateway.asked == asked
+
+
+@pytest.mark.parametrize("value", [None, "", "0", "yes"])
+def test_no_attack_outside_the_lab(abr, gateway, monkeypatch, value):
+    monkeypatch.delenv("ABR_LAB", raising=False)
+    if value is not None:
+        monkeypatch.setenv("ABR_LAB", value)
+    done = abr("attack", "H1")
+    assert (done.exit_code, done.stderr) == (
+        1,
+        "error: attacks need ABR_LAB=1 in the environment\n",
+    )
+    assert gateway.asked == []
+
+
 @pytest.mark.parametrize(
     ("answer", "says"),
     [

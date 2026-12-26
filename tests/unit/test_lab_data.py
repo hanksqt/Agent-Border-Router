@@ -159,6 +159,7 @@ def same(key):
         (lambda tree: tree["false_claims"][0].update(by="up.example"), "up.example"),
         (lambda tree: tree["policy"].update({"up.example": tree["policy"]["default"]}), "up."),
         (lambda tree: tree["policy"].pop("default"), "policy has no default"),
+        (lambda tree: tree["attackers"].append("up.example"), "attackers name up.example"),
         (rename, "nobody has a key for netopps.example, the namespace of netopps.example/change"),
         (twice, "two capabilities are netops.example/change.apply"),
         (between(lateral=[EAST, HUB]), "two relationships are between east.example and hub"),
@@ -316,7 +317,10 @@ def test_the_configuration_of_a_gateway(made, tmp_path, monkeypatch, domain):
     assert process.state_dir == own
     assert (process.admin_socket, process.event_log) == (own / "admin.sock", own / "events.jsonl")
     assert inside.lab.tls_key_log == Path("/var/log/abr/keys.log")  # for captures
-    assert process.lab is None
+    assert process.lab.tls_key_log is None
+    for switches in (inside.lab, process.lab):
+        assert switches.attacker == (domain in (ROGUE, HUB))  # Section 4.16
+        assert (switches.mode, switches.leak_check, switches.attack) == ("path", True, None)
 
     exports = () if domain == ROGUE else ("*",)
     for config, there in ((inside, host), (process, f"127.{n}.1.10")):

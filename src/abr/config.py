@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import os
 import ssl
 from collections.abc import Callable, Hashable, Iterable
 from ipaddress import IPv4Address
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from urllib.parse import urlsplit
 
 import yaml
@@ -23,7 +22,7 @@ from pydantic import (
     model_validator,
 )
 
-from abr import pki
+from abr import in_the_lab, pki
 from abr.core.checks import Mode, Policy
 from abr.names import Capability, check_domain
 from abr.wire.messages import Role
@@ -86,6 +85,7 @@ type Port = Annotated[int, Field(ge=1, le=65535)]
 type Name = Annotated[str, AfterValidator(check_domain)]  # of a domain or a host
 type OfferName = Annotated[Capability, PlainValidator(_capability), PlainSerializer(str)]
 type List = tuple[Annotated[str, AfterValidator(_entry)], ...]
+type Attack = Literal["H0", "H1", "H1b", "H2", "H2b", "H2c", "H3", "H3b", "H4", "H7"]
 
 
 class Section(BaseModel):
@@ -168,17 +168,30 @@ class Agent(Section):
 
 
 class Lab(Section):
-    """Switches for experiments (Section 4.16)."""
+    """Switches for experiments (Section 4.16). The last two need a restart."""
 
     mode: Mode = Mode.PATH
     leak_check: bool = True
+    imports: dict[Name, List] = {}  # instead of the list of this neighbor
+    longest_match_everywhere: bool = False
+    attack: Attack | None = None
+    attacker: bool = False
     tls_key_log: Path | None = None
 
     @model_validator(mode="after")
     def _only_in_the_lab(self) -> Self:
-        if os.environ.get("ABR_LAB") != "1":
+        if not in_the_lab():
             raise ValueError("lab switches need ABR_LAB=1 in the environment")
+        if self.attack and not self.attacker:
+            why = "this gateway has no attack tool, its file does not say attacker: true"
+            raise ValueError(why)
         return self
+
+    def changed(self) -> dict[str, Any]:
+        """The switches that make this gateway do something else than a normal one."""
+        return self.model_dump(
+            mode="json", exclude_defaults=True, exclude={"attacker", "tls_key_log"}
+        )
 
 
 class GatewayConfig(Section):

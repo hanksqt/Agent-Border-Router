@@ -279,13 +279,17 @@ async def test_a_new_export_list(running):
     assert running.path(NOC, LOOKUP) == [HUB]
 
 
+def without_east(lab, name="other.yaml"):
+    """Trust files that do not have the key of east."""
+    keys = yaml.safe_load((lab.folder / "domains.yaml").read_text())
+    del keys[EAST]
+    (lab.folder / name).write_text(yaml.safe_dump(keys))
+    return {"domains": str(lab.folder / name), "anchors": str(lab.folder / "anchors.yaml")}
+
+
 @pytest.mark.parametrize("name", ["domains.yaml", "other.yaml"])
 async def test_a_new_trust_file(running, name):
-    keys = yaml.safe_load((running.folder / "domains.yaml").read_text())
-    del keys[EAST]
-    (running.folder / name).write_text(yaml.safe_dump(keys))
-    trust = {"domains": str(running.folder / name), "anchors": str(running.folder / "anchors.yaml")}
-    running.change(NOC, trust=trust)
+    running.change(NOC, trust=without_east(running, name))
     assert await post(running, NOC, "/reload") == (200, {"capabilities": [APPLY]})
     assert {r["reason"] for r in (await get(running, NOC, f"/route/{APPLY}"))["routes"]} == {
         "no_key"
@@ -382,6 +386,93 @@ async def test_more_that_needs_a_restart(running):
     assert (await post(running, NOC, "/reload"))[1]["error"].endswith(": neighbors")
     running.change(EAST, agents=[with_offer(running, safe=True)])
     assert (await post(running, EAST, "/reload"))[1]["error"].endswith(": agents")
+
+
+# Switches for experiments (Section 4.16)
+
+
+@pytest.fixture
+async def switchable(lab, monkeypatch):
+    """gw-noc has them, and gw-hub also has the attack tool. gw-east is a normal gateway."""
+    monkeypatch.setenv("ABR_LAB", "1")
+    lab.change(NOC, lab={})
+    lab.change(HUB, lab={"attacker": True})
+    async with lab:
+        yield lab
+
+
+async def test_a_new_mode_judges_every_stored_route_again(switchable):
+    """And reload is the way back."""
+    switchable.change(NOC, trust=without_east(switchable))
+    await post(switchable, NOC, "/reload")
+    assert switchable.path(NOC) is None
+    code, out, _ = await switchable.abr(NOC, "switch", "mode=off")
+    assert (code, out.splitlines()[0]) == (0, "mode=off")
+    assert switchable.path(NOC) == [EAST]
+    assert (await get(switchable, NOC, "/lab"))["mode"] == "off"
+    [first, *_] = (await get(switchable, NOC, f"/route/{APPLY}"))["routes"]
+    assert first["checks"]["no_key"] == "off"
+    assert [event["mode"] for event in switchable.events(NOC, "switched")] == ["off"]
+    await post(switchable, NOC, "/reload")
+    assert switchable.path(NOC) is None
+    assert (await get(switchable, NOC, "/lab"))["mode"] == "path"
+
+
+async def test_another_import_list_for_one_neighbor(switchable):
+    code, _ = await post(switchable, NOC, "/lab", imports={EAST: ["east.example/"]})
+    assert (code, switchable.path(NOC)) == (200, [HUB, EAST])
+    refused = (await get(switchable, NOC, f"/route/{APPLY}"))["routes"][-1]
+    assert (refused["via"], refused["reason"]) == (EAST, "policy_denied")
+    await post(switchable, NOC, "/reload")
+    assert switchable.path(NOC) == [EAST]
+
+
+async def test_switches_stay_until_they_change(switchable):
+    await post(switchable, NOC, "/lab", mode="origin")
+    await post(switchable, NOC, "/lab", leak_check=False)
+    _, now = await post(switchable, NOC, "/lab")
+    assert (now["mode"], now["leak_check"]) == ("origin", False)
+    changed = {"mode": "origin", "leak_check": False}
+    assert (await get(switchable, NOC, "/summary"))["lab"] == changed
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        ({"mode": "maybe"}, "mode: Input should be 'off', 'origin' or 'path'"),
+        ({"mode": "off", "nothing": 1}, "nothing: Extra inputs are not permitted"),
+        ({"attack": "H1"}, "this gateway has no attack tool, its file does not say attacker: true"),
+        ({"attacker": True, "attack": "H1"}, "only a restart can change: lab"),
+        ({"tls_key_log": "keys.txt"}, "only a restart can change: lab"),
+        ({"imports": {HUB: ["*"], "x.example": ["*"]}}, "lab.imports: x.example is no neighbor"),
+        (["mode"], "expected an object with the switches to change"),
+    ],
+)
+async def test_a_wrong_switch_changes_nothing(switchable, change, why):
+    before = await get(switchable, NOC, "/lab")
+    async with switchable.admin(NOC) as admin:
+        response = await admin.post("/lab", json=change)
+    assert (response.status_code, response.json()) == (400, {"error": why})
+    assert await get(switchable, NOC, "/lab") == before
+    assert switchable.events(NOC, "switched") == []
+
+
+async def test_an_attack_needs_a_gateway_with_the_tool(switchable):
+    code, _, err = await switchable.abr(NOC, "attack", "H1")
+    why = "this gateway has no attack tool, its file does not say attacker: true"
+    assert (code, err) == (1, f"error: {why}\n")
+    assert (await switchable.abr(HUB, "attack", "H4"))[0] == 0
+    assert (await get(switchable, HUB, "/lab"))["attack"] == "H4"
+    assert (await get(switchable, HUB, "/summary"))["lab"] == {"attack": "H4"}
+    assert (await switchable.abr(HUB, "attack", "stop"))[0] == 0
+    assert (await get(switchable, HUB, "/summary"))["lab"] == {}
+
+
+async def test_a_normal_gateway_has_no_switches(switchable):
+    why = "there is no lab section in the file of this gateway"
+    assert await post(switchable, EAST, "/lab", mode="off") == (404, {"error": why})
+    for argv in ["switch"], ["switch", "mode=off"], ["attack", "H1"]:
+        assert await switchable.abr(EAST, *argv) == (1, "", f"error: {why}\n")
 
 
 # The socket, and who may use it

@@ -85,7 +85,7 @@ class Backend(ABC):
         """Sends a signal to a role that runs."""
 
     @abstractmethod
-    def admin(self, domain: str, method: str, path: str, /, **body: str | None) -> dict[str, Any]:
+    def admin(self, domain: str, method: str, path: str, /, **body: object) -> dict[str, Any]:
         """Asks the gateway of a domain, as the abr command does."""
 
     @abstractmethod
@@ -140,8 +140,9 @@ class Backend(ABC):
         return time.monotonic() - began
 
     def _open(self, domain: str) -> None:
-        """Undoes what an operator has closed."""
+        """Undoes what an operator has closed, and all switches for experiments."""
         self.wait([self.gateways[domain]], partial(self._silent, domain))
+        self.admin(domain, "POST", "/reload")
         self.admin(domain, "POST", "/undrain")
         for neighbor in self.lab.roles(domain):
             self.admin(domain, "POST", "/neighbor", domain=neighbor, action="open")
@@ -191,6 +192,9 @@ class Backend(ABC):
                 if one["state"] != "established":
                     ends = f"the session of {summary['domain']} with {one['domain']}"
                     found.append(f"{ends} is {one['state']}")
+            if switches := ", ".join(summary["lab"]):
+                role = self.gateways[summary["domain"]]
+                found.append(f"{role} has other switches than normal: {switches}")
         routes = answer["routes"]
         best = {one["capability"]: one["path"][::-1] for one in routes if one["best"]}
         for name in sorted(ROUTES.keys() | best.keys()):
@@ -198,6 +202,10 @@ class Backend(ABC):
                 found.append(f"gw-noc has no route for {name}")
             elif best[name] != ROUTES.get(name):
                 found.append(f"gw-noc reaches {name} over {' '.join(best[name])}")
+        for one in routes:
+            if one["reason"]:
+                what = f"{one['capability']} from {one['via']}"
+                found.append(f"gw-noc refuses {what}: {one['reason']}")
         return found
 
     def _silent(self, domain: str) -> list[str]:
@@ -290,6 +298,7 @@ class LocalBackend(Backend):
                 stdin=subprocess.DEVNULL,
                 stdout=output,
                 stderr=subprocess.STDOUT,
+                env=os.environ | {"ABR_LAB": "1"},  # as in the image
                 start_new_session=True,  # it stays when our terminal closes
             )
         _children[child] = " ".join(self.commands[role])
@@ -306,7 +315,7 @@ class LocalBackend(Backend):
             if name == role:
                 os.kill(pid, number)
 
-    def admin(self, domain: str, method: str, path: str, /, **body: str | None) -> dict[str, Any]:
+    def admin(self, domain: str, method: str, path: str, /, **body: object) -> dict[str, Any]:
         return ask(self._file(self.gateways[domain], "admin.sock"), method, path, **body)
 
     def noc(self, *argv: str) -> list[str]:

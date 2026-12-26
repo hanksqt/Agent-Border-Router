@@ -345,6 +345,27 @@ def test_lab_switches_need_the_lab(read, monkeypatch):
         read(**{"lab.mode": "maybe"})
 
 
+def test_the_switches_for_attacks(read, monkeypatch):
+    monkeypatch.setenv("ABR_LAB", "1")
+    lab = read(lab={}).lab
+    assert (lab.imports, lab.longest_match_everywhere) == ({}, False)
+    assert (lab.attacker, lab.attack) == (False, None)
+    lab = read(
+        lab={"attacker": True, "attack": "H1b", "imports": {"e.example": ["e.example/"]}}
+    ).lab
+    assert (lab.attacker, lab.attack, lab.imports) == (True, "H1b", {"e.example": ("e.example/",)})
+    for wrong, why in [
+        (
+            {"attack": "H1"},
+            "lab: this gateway has no attack tool, its file does not say attacker: true",
+        ),
+        ({"attack": "H9", "attacker": True}, "lab.attack: Input should be 'H0', 'H1'"),
+        ({"imports": {"e.example": ["nonsense"]}}, "lab.imports.e.example.0: not a capability"),
+    ]:
+        with pytest.raises(ValueError, match=re.escape(why)):
+            read(lab=wrong)
+
+
 def test_all_problems_at_once(read, folder):
     with pytest.raises(ValueError) as error:
         read(**{"wan.address": None, "hold_time": 1, "tls.key": "/nowhere"})

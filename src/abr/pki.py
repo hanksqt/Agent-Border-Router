@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import ssl
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -15,6 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from abr import in_the_lab
 from abr.crypto.keys import write_private
 
 CA_NAME = "ABR Lab CA"
@@ -82,7 +82,7 @@ def client_context(certificate: Path, key: Path, ca: Path, alpn: str) -> ssl.SSL
 
 def log_keys(context: ssl.SSLContext, file: Path) -> None:
     """Lab only: writes the secrets of every connection to a file, so Wireshark can decrypt it."""
-    if os.environ.get("ABR_LAB") != "1":
+    if not in_the_lab():
         raise PermissionError("tls_key_log is a lab switch, it needs ABR_LAB=1")
     context.keylog_filename = str(file)
 

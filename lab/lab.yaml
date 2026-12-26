@@ -26,6 +26,9 @@ capabilities:
 false_claims:
   - {name: netops.example/change.apply.srlinux, by: rogue.example}
 
+# Their gateways have the attack tool (Section 4.16). It does nothing until somebody asks for it
+attackers: [rogue.example, hub.example]
+
 policy:
   default:       {import: ["*"], export: ["*"]}
   rogue.example: {import: ["*"], export: []}        # announces nothing until the attack tool is used

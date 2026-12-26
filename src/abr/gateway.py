@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import socket
 import ssl
@@ -10,6 +11,7 @@ import sys
 import time
 from collections.abc import Callable
 from contextlib import ExitStack
+from dataclasses import replace
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
@@ -18,7 +20,7 @@ from urllib.parse import urlsplit
 from abr import VERSION
 from abr import config as configs
 from abr.admin import admin_app, listen
-from abr.config import GatewayConfig, load
+from abr.config import GatewayConfig, Lab, load, parse
 from abr.core.checks import CoreConfig, Mode
 from abr.core.rib import RoutingCore
 from abr.crypto.keys import KeyStore, load_private
@@ -160,11 +162,28 @@ class Gateway:
         return names
 
     def reload(self) -> list[Capability]:
-        """Lists, preferences, trust files, grants and our signing key, all of them or nothing.
+        """Follows its file again. Returns the names that have another route now."""
+        names = self._follow(load(self._file, GatewayConfig))
+        self.events.write("reloaded", capabilities=names)
+        return names
 
-        Returns the names that have another route now.
+    def lab(self) -> Lab:
+        """The switches for experiments, as they are now."""
+        if not self.config.lab:
+            raise LookupError("there is no lab section in the file of this gateway")
+        return self.config.lab
+
+    def switch(self, changes: dict[str, object]) -> None:
+        """Changes some of them, until the next `reload`."""
+        switches = self.lab().model_dump(mode="json") | changes
+        lab = parse(json.dumps(switches).encode(), Lab)
+        self._follow(self.config.model_copy(update={"lab": lab}))
+        self.events.write("switched", **changes)
+
+    def _follow(self, new: GatewayConfig) -> list[Capability]:
+        """Lists, preferences, trust files, grants, our signing key and lab switches, all of them
+        or nothing. Returns the names that have another route now.
         """
-        new = load(self._file, GatewayConfig)
         fixed, wanted = _fixed(self.config), _fixed(new)
         if changed := [key for key in fixed if fixed[key] != wanted[key]]:
             raise ValueError(f"only a restart can change: {', '.join(changed)}")
@@ -175,9 +194,7 @@ class Gateway:
         for name in self._offers:
             self._announce(name)
         after = self._choice()
-        names = [name for name in before | after if before.get(name) != after.get(name)]
-        self.events.write("reloaded", capabilities=names)
-        return names
+        return [name for name in before | after if before.get(name) != after.get(name)]
 
     def _choice(self) -> dict[Capability, tuple[str, list[str]]]:
         found = self.core.candidates()
@@ -259,16 +276,22 @@ def _fixed(config: GatewayConfig) -> dict[str, object]:
             "trust": True,
             "neighbors": {every: {"imports", "exports", "prefer"}},
             "agents": {every: {"capabilities": {every: {"grant"}}}},
+            "lab": Lab.model_fields.keys() - {"attacker", "tls_key_log"},
         }
     )
 
 
 def _core_config(config: GatewayConfig) -> CoreConfig:
     lab = config.lab
+    neighbors = {neighbor.domain: neighbor.policy for neighbor in config.neighbors}
+    for domain, imports in (lab.imports if lab else {}).items():
+        if domain not in neighbors:
+            raise ValueError(f"lab.imports: {domain} is no neighbor")
+        neighbors[domain] = replace(neighbors[domain], imports=imports)
     return CoreConfig(
         domain=config.domain,
         private=load_private(config.domain_key),
-        neighbors={neighbor.domain: neighbor.policy for neighbor in config.neighbors},
+        neighbors=neighbors,
         lifetime=config.route_lifetime,
         mode=lab.mode if lab else Mode.PATH,
         leak_check=lab.leak_check if lab else True,

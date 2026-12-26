@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import time
@@ -103,6 +104,7 @@ def _summary(gateway: Gateway, name: str, body: bytes) -> Json:
             for domain, policy in gateway.core.config.neighbors.items()
             for status in [gateway.sessions.status(domain)]
         ],
+        "lab": gateway.config.lab.changed() if gateway.config.lab else {},
     }
 
 
@@ -120,6 +122,10 @@ def _one_route(gateway: Gateway, name: str, body: bytes) -> Json:
 
 def _catalog(gateway: Gateway, name: str, body: bytes) -> Json:
     return catalog(gateway.core)
+
+
+def _lab(gateway: Gateway, name: str, body: bytes) -> Json:
+    return gateway.lab().model_dump(mode="json")
 
 
 def _route(one: Candidate) -> Json:
@@ -181,6 +187,14 @@ def _reload(gateway: Gateway, name: str, body: bytes) -> Json:
     return _names(gateway.reload())
 
 
+def _switch(gateway: Gateway, name: str, body: bytes) -> Json:
+    changes = json.loads(body)
+    if not isinstance(changes, dict):
+        raise ValueError("expected an object with the switches to change")
+    gateway.switch(changes)
+    return _lab(gateway, name, body)
+
+
 def _names(capabilities: list[Capability]) -> Json:
     return {"capabilities": [str(name) for name in capabilities]}
 
@@ -190,10 +204,12 @@ _GET: dict[str, Handler] = {
     "/routes": _routes,
     "/route/{name:path}": _one_route,
     "/catalog": _catalog,
+    "/lab": _lab,
 }
 _POST: dict[str, Handler] = {
     "/drain": _drain,
     "/undrain": _undrain,
     "/neighbor": _neighbor,
     "/reload": _reload,
+    "/lab": _switch,
 }

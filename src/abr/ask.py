@@ -24,7 +24,7 @@ class _Unix(HTTPConnection):
         self.sock.connect(str(self._file))
 
 
-def ask(file: Path, method: str, path: str, /, **body: str | None) -> dict[str, Any]:
+def ask(file: Path, method: str, path: str, /, **body: object) -> dict[str, Any]:
     """The answer. Raises OSError if there is none, and ValueError if the gateway says no."""
     with closing(_Unix(file)) as connection:
         try:

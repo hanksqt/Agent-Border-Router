@@ -7,6 +7,7 @@ from abr import LabNotReady
 from abr.lab import backend, gen
 from abr.lab.backend import LocalBackend
 
+ROGUE = "rogue.example"
 APPLY, DIAG = "netops.example/change.apply", "netops.example/diag.path"
 LOOKUP, ISOLATE = "secops.example/ioc.lookup", "secops.example/host.isolate"
 BEST = {APPLY: [EAST], DIAG: [HUB], LOOKUP: [HUB], ISOLATE: [WEST, HUB]}  # as in the admin API
@@ -15,21 +16,28 @@ BEST = {APPLY: [EAST], DIAG: [HUB], LOOKUP: [HUB], ISOLATE: [WEST, HUB]}  # as i
 class Canned(LocalBackend):
     """Every role runs, and the gateways answer what the test wants."""
 
-    def __init__(self, tmp_path, best, idle=()):
+    def __init__(self, tmp_path, best, idle=(), switches=None, refused=()):
         super().__init__(gen.FILE, tmp_path)
-        self.best, self.idle = best, idle
+        self.best, self.idle, self.asked = best, idle, []
+        self.switches, self.refused = switches or {}, refused
 
     def states(self):
         return dict.fromkeys(self.roles, "running")
 
     def admin(self, domain, method, path, /, **body):
+        self.asked.append((domain, method, path, body))
         if path == "/summary":
             state = {True: "idle", False: "established"}
             others = self.lab.roles(domain)
             ends = [{"domain": one, "state": state[(domain, one) in self.idle]} for one in others]
-            return {"domain": domain, "neighbors": ends}
-        routes = [{"capability": name, "path": p, "best": True} for name, p in self.best.items()]
-        return {"routes": [*routes, {"capability": APPLY, "path": [EAST, HUB], "best": False}]}
+            return {"domain": domain, "neighbors": ends, "lab": self.switches.get(domain, {})}
+        routes = [route(name, path, best=True) for name, path in self.best.items()]
+        return {"routes": [*routes, route(APPLY, [EAST, HUB]), *self.refused]}
+
+
+def route(name, path, *, best=False, reason=None):
+    """As in GET /routes, only shorter."""
+    return {"capability": name, "via": path[-1], "path": path, "best": best, "reason": reason}
 
 
 @pytest.mark.parametrize(
@@ -48,6 +56,17 @@ class Canned(LocalBackend):
 )
 def test_what_is_missing(tmp_path, best, idle, missing):
     assert Canned(tmp_path, best, idle).missing() == missing
+
+
+def test_what_an_attack_has_left(tmp_path):
+    """The best routes can be the right ones although a gateway still lies or checks nothing."""
+    lie = route(f"{APPLY}.srlinux", [ROGUE], reason="grant_unknown_key")
+    switches = {HUB: {"attack": "H4"}, NOC: {"mode": "off", "leak_check": False}}
+    assert Canned(tmp_path, BEST, switches=switches, refused=[lie]).missing() == [
+        "gw-noc has other switches than normal: mode, leak_check",
+        "gw-hub has other switches than normal: attack",
+        f"gw-noc refuses {APPLY}.srlinux from {ROGUE}: grant_unknown_key",
+    ]
 
 
 def test_a_lab_that_never_gets_healthy(tmp_path, monkeypatch):

@@ -79,6 +79,8 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D66 | A scenario command starts all roles new before its first run | Use the roles that are running | They could be older than the code whose commit the record names |
 | D67 | `make capture` ends every session of gw-noc and lets it begin anew | Only record, or restart gw-noc | TLS 1.3 cannot be decrypted without the handshake, so a file without a new session has no ABRP in it. A restart would also break the requests that are under way |
 | D68 | The load generator starts each request when it is due | Start a task for every request at the beginning, and let it wait | 1260 tasks need 18 ms to start, so the first request of N1 left 18 ms late, and 20 is the limit |
+| D70 | An attack is one more lab switch, and `abr reload` ends it | Its own part of the admin API with a list of attacks that are going on | There is one way back, which is the file. `abr lab heal` takes it for all five gateways, so nobody has to know what a scenario that was interrupted has left behind |
+| D71 | `attacker` needs a restart, unlike the other switches | Let `POST /lab` change it too | Then the line in the file would protect nothing |
 
 ## Measured in Phase 8
 

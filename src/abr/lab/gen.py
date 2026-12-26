@@ -121,6 +121,7 @@ class LabData(Section):
     namespaces: tuple[Name, ...]
     capabilities: tuple[Offered, ...]
     false_claims: tuple[Claim, ...]
+    attackers: tuple[Name, ...]
     policy: dict[str, Lists]
     dns: DnsServer
     ports: Ports
@@ -142,6 +143,7 @@ class LabData(Section):
             "relationships": [name for pair in pairs for name in pair],
             "capabilities": [name for offered in self.capabilities for name in offered.offered_by],
             "false_claims": [claim.by for claim in self.false_claims],
+            "attackers": self.attackers,
             "policy": self.policy.keys() - {"default"},
         }.items():
             for name in names:
@@ -357,7 +359,8 @@ def _gateway(lab: LabData, domain: str, site: Site) -> dict[str, Any]:
         "state_dir": site.lib,
         "admin_socket": site.run / "admin.sock",
         "event_log": site.log / "events.jsonl",
-    } | ({"lab": {"tls_key_log": site.keys}} if site.keys else {})
+        "lab": {"attacker": domain in lab.attackers, "tls_key_log": site.keys},
+    }
 
 
 def _agent(lab: LabData, domain: str, site: Site) -> dict[str, Any]:

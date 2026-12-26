@@ -187,7 +187,7 @@ class ClabBackend(Backend):
     def kill(self, role: str, number: Signals) -> None:
         self._exec(role, "pkill", "--signal", str(number.value), "--full", self.commands[role])
 
-    def admin(self, domain: str, method: str, path: str, /, **body: str | None) -> dict[str, Any]:
+    def admin(self, domain: str, method: str, path: str, /, **body: object) -> dict[str, Any]:
         question = ["/run/abr/admin.sock", method, path, json.dumps(body)]
         inside = ["python", "-P", "-m", "abr.ask", *question]
         said = json.loads(self._exec(self.gateways[domain], *inside))
