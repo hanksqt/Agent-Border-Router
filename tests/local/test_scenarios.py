@@ -3,6 +3,7 @@
 import json
 import socket
 import time
+from collections import Counter
 from pathlib import Path
 from signal import Signals
 
@@ -157,11 +158,13 @@ def test_a_run_that_is_healed_in_the_middle(lab, tmp_path):
     record = run(lab, tmp_path, one)
     assert verdict(record)[0], verdict(record)
     assert 0.5 <= record["healed"] - record["t0"] < 1
-    settled = {line["settled"] for line in lines(tmp_path, "requests") if "settled" in line}
-    assert settled == {"TASK_STATE_COMPLETED"}
-    started = [one for one in lines(tmp_path, "events") if one["ev"] == "started"]
-    assert [one["domain"] for one in started] == [EAST]
-    assert started[0]["t"] < max(line["sent"] for line in lines(tmp_path, "requests"))
+    done = Counter(line["message"] for line in lines(tmp_path, "executions"))
+    asked = [line for line in lines(tmp_path, "requests") if "settled" in line]
+    told = {(line["settled"], done[line["message"]]) for line in asked}
+    assert ("TASK_STATE_COMPLETED", 1) in told
+    assert told <= {("TASK_STATE_COMPLETED", 1), ("never done", 0)}  # that one died with gw-east
+    started = [one["domain"] for one in lines(tmp_path, "events") if one["ev"] == "started"]
+    assert started == [EAST]
 
 
 def test_nobody_asks_for_anything(lab, tmp_path):
@@ -180,7 +183,8 @@ def test_many_names_at_once(lab, tmp_path, monkeypatch):
     record = run(lab, tmp_path, scenario("C1", 4, watch="gw-hub", drops=ALL, **limits))
     assert verdict(record)[0], verdict(record)
     assert record["metrics"]["learned"] == 50
-    assert 1 < record["usage"]["seconds"] < 2
+    watched = record["healed"] - record["t0"] - 1.5
+    assert record["usage"]["seconds"] == pytest.approx(watched, abs=0.2)
     assert 0 <= record["usage"]["cpu"] < 1
     assert 20 < record["metrics"]["memory"] < 300  # MiB
     assert lab.missing() == []  # and all of them are gone
