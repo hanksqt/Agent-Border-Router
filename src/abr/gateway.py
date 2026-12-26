@@ -63,11 +63,11 @@ class Gateway:
             self._opened = opened.pop_all()
 
         self.events = EventLog(config.domain, log)
-        if config.lab:  # nobody else loads the attack tool (Section 4.16)
-            from abr.lab import attacks
+        if config.lab:  # nobody else loads the attack tool and the baselines (Section 4.16)
+            from abr.lab import baselines
 
-            self.core: RoutingCore = attacks.Core(self.lab, core_config, keys, time, self.events)
-            forwarder_kind: type[Forwarder] = attacks.Forwarder
+            self.core: RoutingCore = baselines.Core(self.lab, core_config, keys, time, self.events)
+            forwarder_kind: type[Forwarder] = baselines.Forwarder
         else:
             self.core = RoutingCore(core_config, keys, time, self.events)
             forwarder_kind = Forwarder

@@ -32,6 +32,7 @@ BACKDATED = 300  # seconds, for the same reason as in certificates
 GRANTED = 24 * HOUR
 CERTIFICATES_LEFT = 24 * HOUR  # what is left has to be enough for a long day in the lab
 GRANTS_LEFT = HOUR
+MAX_ROUTES = 2000  # for each neighbor. C1 announces 1,000 more than the usual limit allows
 
 # Section 4.9. The two private parameters are those of DNS-AID
 ZONE = """\
@@ -352,7 +353,13 @@ def _gateway(lab: LabData, domain: str, site: Site) -> dict[str, Any]:
         },
         "dns": {"server": str(site.dns[0]), "port": site.dns[1]},
         "neighbors": [
-            {"domain": other, "local_role": role, "import": lists.imports, "export": lists.exports}
+            {
+                "domain": other,
+                "local_role": role,
+                "import": lists.imports,
+                "export": lists.exports,
+                "max_routes": MAX_ROUTES,
+            }
             for other, role in lab.roles(domain).items()
         ],
         "agents": [agent] if offers else [],

@@ -175,6 +175,12 @@ class Lab(Section):
     imports: dict[Name, List] = {}  # instead of the list of this neighbor
     longest_match_everywhere: bool = False
     attack: Attack | None = None
+    next_hop_source: Literal["abrp", "static", "directory"] = "abrp"
+    providers: tuple[Name, ...] = ()  # without ABRP the first one gets every request
+    directory_ttl: float = Field(default=30, gt=0, allow_inf_nan=False)
+    naive_retry: bool = False
+    no_start_limit: bool = False
+    extra: int = Field(default=0, ge=0, le=10_000)  # names below ours, if the grant allows them
     attacker: bool = False
     tls_key_log: Path | None = None
 
@@ -185,6 +191,8 @@ class Lab(Section):
         if self.attack and not self.attacker:
             why = "this gateway has no attack tool, its file does not say attacker: true"
             raise ValueError(why)
+        if self.next_hop_source != "abrp" and not self.providers:
+            raise ValueError(f"next_hop_source {self.next_hop_source} needs providers")
         return self
 
     def changed(self) -> dict[str, Any]:

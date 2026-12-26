@@ -366,6 +366,24 @@ def test_the_switches_for_attacks(read, monkeypatch):
             read(lab=wrong)
 
 
+def test_the_switches_for_baselines(read, monkeypatch):
+    monkeypatch.setenv("ABR_LAB", "1")
+    lab = read(lab={}).lab
+    assert (lab.next_hop_source, lab.providers, lab.directory_ttl) == ("abrp", (), 30)
+    assert (lab.naive_retry, lab.no_start_limit, lab.extra) == (False, False, 0)
+    lab = read(lab={"next_hop_source": "directory", "providers": ["e.example"]}).lab
+    assert (lab.next_hop_source, lab.providers) == ("directory", ("e.example",))
+    for wrong, why in [
+        ({"next_hop_source": "static"}, "lab: next_hop_source static needs providers"),
+        ({"next_hop_source": "dns"}, "lab.next_hop_source: Input should be 'abrp', 'static'"),
+        ({"providers": ["E.example"]}, "lab.providers.0: "),
+        ({"directory_ttl": 0}, "lab.directory_ttl: "),
+        ({"extra": 10_001}, "lab.extra: "),
+    ]:
+        with pytest.raises(ValueError, match=re.escape(why)):
+            read(lab=wrong)
+
+
 def test_all_problems_at_once(read, folder):
     with pytest.raises(ValueError) as error:
         read(**{"wan.address": None, "hold_time": 1, "tls.key": "/nowhere"})

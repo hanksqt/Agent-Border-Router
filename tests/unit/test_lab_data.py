@@ -330,6 +330,8 @@ def test_the_configuration_of_a_gateway(made, tmp_path, monkeypatch, domain):
             8443,
             8443,
         )
+        # C1 announces 1,000 names, and four others are always there
+        assert all(neighbor.max_routes > 1004 for neighbor in config.neighbors)
         roles = {neighbor.domain: neighbor.local_role for neighbor in config.neighbors}
         assert roles == load(FILE, LabData).roles(domain)
         for neighbor in config.neighbors:

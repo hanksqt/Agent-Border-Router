@@ -1404,7 +1404,7 @@ One YAML file, `/etc/abr/gateway.yaml`, checked with pydantic. Unknown keys are 
 | `neighbors[].local_role` | required | What **we** are to them: `provider`, `customer` or `peer`. Same meaning as in FRR |
 | `neighbors[].import`, `neighbors[].export` | nothing allowed | Lists of 3.15 |
 | `neighbors[].prefer` | 0 | 0 to 99 |
-| `neighbors[].max_routes` | 1000 | |
+| `neighbors[].max_routes` | 1000 | In the lab 2000, because C1 announces 1,000 names on top of the usual ones |
 | `neighbors[].address` | none | Replaces the DNS lookup, with the default ports |
 | `agents[].name`, `agents[].url`, `agents[].server_name` | required | One entry per agent |
 | `agents[].capabilities[].name`, `.grant`, `.safe` | required, required, false | Grant is a file |
@@ -1412,7 +1412,7 @@ One YAML file, `/etc/abr/gateway.yaml`, checked with pydantic. Unknown keys are 
 | `state_dir` | `/var/lib/abr` | Holds the file of remembered tasks and contexts, mode 0600 |
 | `admin_socket` | `/run/abr/admin.sock` | Mode 0600 |
 | `event_log` | standard output | File for the event log |
-| `lab` | none | Switches of 4.16. Refused unless the environment variable `ABR_LAB=1` is set. Only a gateway with this section loads `abr.lab.attacks` |
+| `lab` | none | Switches of 4.16. Refused unless the environment variable `ABR_LAB=1` is set. Only a gateway with this section loads `abr.lab.baselines` and, through it, `abr.lab.attacks` |
 
 Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name that may ask, all others get HTTP 403), `address`, `port` (9443), `tls` as above, `executions`, the file for the execution log, and `tasks`, the file that keeps its tasks (Section 3.20). Clients read `/etc/abr/client.yaml`: `gateway` (its name), `port` (8443), `tls`, and `address`, which replaces the lookup of the name. In Containerlab the event log is `/var/log/abr/events.jsonl`.
 
@@ -1619,13 +1619,17 @@ The lab switches, all under `lab:`. `attacker` and `tls_key_log` need a restart,
 | `mode` | `off`, `origin`, `path` | Attack table |
 | `leak_check` | true, false | H3 |
 | `imports` | a list for each neighbor | H6: instead of its import list |
-| `next_hop_source` | `abrp`, `static`, `directory` | Baselines B1 and B2 |
-| `directory_ttl` | seconds | B2 |
+| `next_hop_source` | `abrp`, `static`, `directory` | Baselines B1 and B2, see below |
+| `providers` | a list of domains | B1 and B2: the first one gets every request |
+| `directory_ttl` | seconds, 30 | B2: so long a gateway goes on with the provider it has read |
 | `naive_retry` | true, false | D1: retries after an unknown outcome even when not safe |
 | `no_start_limit` | true, false | D3: sends requests without `ABRP-Start-By` |
+| `extra` | a number, 0 | C1: so many more names, `.x0`, `.x1` and so on below each own capability whose grant allows one label more |
 | `longest_match_everywhere` | true, false | H5: IP style lookup at every hop |
 | `tls_key_log` | file | Wireshark |
 | `plain_lan` | true, false | HTTP without TLS on the LAN side for the A2A conformance kit, which has no client certificates |
+
+**The baselines** (`abr.lab.baselines`) are two more subclasses of the same kind, one step above the attack tool. With `static` and `directory` a gateway does not ask its routes. The first gateway takes the provider from the list. Every gateway then looks in a table that never changes: a neighbor is reached directly, and everybody else through the own provider, as with a default route. The first gateway still tries four times, still sends `ABRP-Origin`, and still says `OUTCOME_UNKNOWN` when it cannot know. Nobody has signed the digest of the agent card, so the card is not checked. All sessions are closed in B1 and B2, so nobody can help with a route.
 
 ## 5. Repo structure and verified stack
 
@@ -1720,6 +1724,7 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.lab.backend` | `Backend(file, run)`, what both labs can do: `up() -> seconds`, `down()`, `stop()` (all roles, not the containers), `start(role)`, `signal(role, number)`, `states()`, `missing() -> what is wrong`, `fault(id) -> t0`, `heal() -> seconds`, `admin(domain, method, path, **body)`, `noc(*argv) -> command line`, `collect(folder, start)`. A role has the name of its node. `LocalBackend` | 7 |
 | `abr.lab.clab` | `ClabBackend`, and `renew(file, run)`: new files for both labs, refused while one of them uses the old ones | 8 |
 | `abr.lab.attacks` | `Core(lab, ...)` and `Forwarder(...)`, subclasses of the normal ones that lie as `lab().attack` says (4.16) | 9 |
+| `abr.lab.baselines` | `Core(lab, ...)` and `Forwarder(...)`, subclasses of those in `abr.lab.attacks`: another source for the next hop, a missing rule, or more names (4.16) | 10 |
 | `abr.lab.scenarios` | `measure(...)`, `problems(...)` and `verdict(record)`, which need nothing but the records of a run, the model of `scenarios.yaml`, and `Runner(backend, runs)` with `run(name, scenario, lateness, number)` | 7 |
 | `abr.lab.report` | `REPORT.md` | 10 |
 | `abr.noc.brain` | `ScriptedBrain`, `ClaudeBrain`, both with `choose(ticket, choices) -> str` | 11 |
@@ -2270,10 +2275,10 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
 
 1. **Goal:** numbers with something to compare them to, in a report that nobody typed by hand.
 2. **Depends on:** Phases 8 and 9. **Read first:** Sections 4.16, 7.6, 7.7, 8.1.
-3. **Files:** `src/abr/lab/report.py`, more scenarios, `REPORT.md`, `docs/img/*.svg`, `src/abr/checks/p10.py`, `tests/unit/test_report.py`.
+3. **Files:** `src/abr/lab/{baselines,report}.py`, more scenarios, `REPORT.md`, `docs/img/*.svg`, `src/abr/checks/p10.py`, `tests/unit/{test_baselines,test_report}.py`.
 4. **Steps:**
    1. Baseline B1, `next_hop_source: static`: gw-noc always uses gw-east. All gateways act as plain reverse proxies and ABRP sessions are off.
-   2. Baseline B2, `directory`: gw-noc reads a provider list from a file and keeps it for 30 s. The scenario runner plays the directory's operator and removes east from the file 1 s after the fault, which is generous.
+   2. Baseline B2, `directory`: gw-noc reads a provider list and keeps what it has read for 30 s. The list is a lab switch, `providers`. The scenario runner plays the directory's operator and takes east out of it 1 s after the fault, which is generous.
    3. D1: F3 with tasks of 0.5 s, once with `naive_retry` and once with the ABRP rule. Count message ids in the agents' execution logs. D2: the same with the ABRP rule, gw-east starts again after 2 s, and the client asks for every unknown outcome. D3: F5 at 40 requests per second, healed after 14 s, observed for another 25 s, once with `no_start_limit` and once without.
    4. C1: 1,000 extra capabilities announced by east and west at the same moment. Time until gw-noc has a best route for all of them, memory and CPU of gw-hub, and the CPU that the refresh every 20 s costs afterwards. C2: median and 99th percentile of 300 requests with no task time: straight to the agent, through two gateways, through three.
    5. Repeat every scenario 5 times on the Containerlab backend. Report median, lowest and highest.
