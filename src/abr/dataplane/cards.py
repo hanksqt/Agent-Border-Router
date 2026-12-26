@@ -14,14 +14,20 @@ PATH = "/.well-known/agent-card.json"
 _REMOVED = ("signatures", "url", "preferredTransport", "additionalInterfaces", "protocolVersion")
 
 
-def client_card(raw: bytes, capability: Capability, base_url: str) -> bytes:
-    """The same agent, reached through us. Raises ValueError if this is no card."""
+def parse(raw: bytes) -> dict[str, object]:
+    """Raises ValueError if this is no card."""
     try:
         card = json.loads(raw)
     except RecursionError:
-        raise ValueError("nested too deeply") from None
+        raise ValueError("the card is nested too deeply") from None
     if not isinstance(card, dict):
         raise ValueError("a card is one object")
+    return card
+
+
+def client_card(raw: bytes, capability: Capability, base_url: str) -> bytes:
+    """The same agent, reached through us. Raises ValueError if this is no card."""
+    card = parse(raw)
     interface = {
         "url": f"{base_url}/cap/{capability}",
         "protocolBinding": "JSONRPC",
