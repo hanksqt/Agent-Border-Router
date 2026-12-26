@@ -192,6 +192,7 @@ def test_the_records_of_a_time(healthy, tmp_path):
     healthy.heal()
     start = time.time()
     healthy.fault("F8")
+    healthy.heal()  # and by now both ends have written down what happened
     healthy.collect(tmp_path, start)
     events = list(jsonl.read(tmp_path / "events.jsonl"))
     downs = {(one["domain"], one["neighbor"]) for one in events if one["ev"] == "session_down"}

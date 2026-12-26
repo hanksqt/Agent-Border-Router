@@ -18,7 +18,7 @@ from abr.crypto.grant import parse
 from abr.dataplane.cards import PATH
 from abr.dataplane.errors import Code
 from abr.gateway import Gateway
-from abr.lab import attacks
+from abr.lab import baselines
 from abr.names import Capability
 
 GRANTED = {"namespace": "netops.example", "prefix": "change.apply", "max_extra": 1}
@@ -482,7 +482,7 @@ async def test_a_normal_gateway_has_no_switches(switchable):
 
 async def test_only_the_lab_loads_the_attack_tool(switchable):
     assert type(switchable.gateway(EAST).core) is RoutingCore
-    assert type(switchable.gateway(NOC).core) is attacks.Core
+    assert type(switchable.gateway(NOC).core) is baselines.Core
     code = "import sys, abr.cli, abr.gateway; print('abr.lab.attacks' in sys.modules)"
     assert subprocess.check_output([sys.executable, "-c", code], text=True) == "False\n"
 
