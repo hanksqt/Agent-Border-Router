@@ -56,7 +56,12 @@ def measure(
     good = [one for one in requests if not one["error"]]
     errors = Counter(one["error"] for one in failed)
     unknown = errors[Code.OUTCOME_UNKNOWN.name]
-    settled = sum(one.get("settled") is not None for one in failed)
+    times = Counter(one["message"] for one in executions)
+    wrong = {("never done", True), ("TASK_STATE_COMPLETED", False)}  # the agent knows better
+    settled = sum(
+        one.get("settled") is not None and (one["settled"], one["message"] in times) not in wrong
+        for one in failed
+    )
     took = sorted(one["seconds"] * 1000 for one in good)
 
     routes = [
@@ -102,7 +107,6 @@ def measure(
             waited[one["message"]] = max(wait, waited.get(one["message"], wait))
             if request["task"]:
                 agents[request["task"]].add(one["agent"])
-    times = Counter(one["message"] for one in executions)
 
     refused = Counter(
         one["reason"]

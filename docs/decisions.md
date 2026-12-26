@@ -113,6 +113,7 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D100 | A gateway reads A2A's fields under their JSON names and under their proto names | Refuse `context_id`, as it did until Phase 12 | A2A 1.0.1 wants camelCase, but its SDK reads both names and its conformance kit sends `context_id`. Both at once are still refused, because then nobody knows which one the agent takes |
 | D101 | `plain_lan` needs a restart | Change it at any time, as Section 4.16 had it | It decides how a listener is opened. A switch that only the conformance kit needs should not make that harder |
 | D104 | The lab agent keeps its newest 10,000 tasks. Once it had to drop one, an unknown context id gets an error | Keep every task, as it did until Phase 12 | After 230 runs agent-east had 32,343 tasks in a file with 163,125 lines and needed 17 s to start. The lab waits 15 s, so the next group of scenarios stopped after its first run |
+| D105 | An unknown outcome only counts as settled if the execution log of the agent says the same as the agent did | Every final answer counts, as it was until Phase 12 | The goal is that nobody sends a change again that was done. An agent that forgot it would say "never done", and the number of settled outcomes would have looked just as good |
 
 ## Measured in Phase 8
 

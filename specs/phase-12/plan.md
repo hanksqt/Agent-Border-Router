@@ -56,7 +56,14 @@ Tests: two lookups at once write one event. One that fails late returns what the
 Verify: `uv run pytest -q tests/unit/test_discovery.py`
 Commit: `phase12: lookups that overlap share what they find`
 
-### Task 6: The last change in src/ and new runs
+### Task 6: An answer that is true
+Files: modify `src/abr/lab/scenarios.py`, `src/abr/lab/report.py`, `tests/unit/test_metrics.py`, `docs/decisions.md`, the spec (7.6)
+Why: found when a local test got "never done" on a busy computer. The answer was right, but nothing in a run compared it with the log of the agent, so a wrong one would have counted as settled.
+Tests: "never done" with an execution and "completed" without one do not count. The metrics of all recorded runs stay the same.
+Verify: `uv run pytest -q tests/unit/test_metrics.py tests/unit/test_report.py`
+Commit: `phase12: an outcome is settled only if the log of the agent agrees`
+
+### Task 7: The last change in src/ and new runs
 Files: modify `lab/abr.clab.yml`, `src/abr/__init__.py`, `pyproject.toml`, `uv.lock`, `tests/lab/`, the spec (4.6, 5.4); then `REPORT.md`, `README.md`, `docs/img/baselines.svg` through `make report`
 Produces: `abr noc ticket` in noc-ops, version 1.0.0, a lock file without matplotlib, which nothing uses since D88, and 5 runs of every scenario with exactly this code
 Tests: a ticket sent from noc-ops reaches its agent.

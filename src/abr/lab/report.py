@@ -103,7 +103,8 @@ between noc and east is cut for {cut} s, at {d3_rate} requests per second.
 {twice}
 - D1-naive: gw-noc had no answer and sent the change again, so agent-west did what agent-east had \
 already begun.
-- D2: gw-east is back after {back} s, and the client asks through it what became of the changes.
+- D2: gw-east is back after {back} s, and the client asks through it what became of the changes. \
+An answer only counts as settled if the log of the agent says the same.
 - D3-no-limit: when the link came back, TCP delivered requests that the client had long given up. \
 The last one began {delay} after it was sent.
 - D3 and D3-no-limit: how many outcomes are unknown depends on how many connections to gw-east \

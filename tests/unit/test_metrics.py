@@ -88,11 +88,22 @@ def test_answers_after_the_first_failure():
 # settled: what the client found out about requests without an answer
 
 
-def test_outcomes_that_are_settled():
-    settled = ["TASK_STATE_COMPLETED", "never done", None]
-    lines = [request(1000 + n, 1, UNKNOWN, settled=one) for n, one in enumerate(settled)]
-    found = measured([*lines, request(1004, 1, UNKNOWN), request(1005, 0.3, "NO_ROUTE")])
-    assert (found["unknown"], found["settled"], found["unsettled"]) == (4, 2, 2)
+@pytest.mark.parametrize(
+    ("told", "done", "good"),
+    [
+        ("TASK_STATE_COMPLETED", True, True),
+        ("never done", False, True),
+        ("TASK_STATE_FAILED", False, True),  # the agent stopped before it began
+        ("TASK_STATE_FAILED", True, True),
+        (None, True, False),
+        ("never done", True, False),  # whoever believes this sends the change again
+        ("TASK_STATE_COMPLETED", False, False),
+    ],
+)
+def test_an_outcome_is_settled_if_the_log_of_the_agent_agrees(told, done, good):
+    lines = [request(1001, 1, UNKNOWN, settled=told), request(1002, 0.3, "NO_ROUTE")]
+    found = measured(lines, executions=[execution(1001)] if done else [])
+    assert (found["unknown"], found["settled"], found["unsettled"]) == (1, good, not good)
 
 
 # How long a request takes
