@@ -1,24 +1,41 @@
-"""What Phases 7 and 8 ask of their labs (Sections 4.5, 7.6 and 8.1)."""
+"""What the checks from Phase 7 on ask of their labs (Sections 4.5, 7.6 and 8.1)."""
 
 from __future__ import annotations
 
+import atexit
 import re
 from collections.abc import Callable, Sequence
-from functools import cached_property
-from typing import Any
+from functools import cache, cached_property
 
 from abr import ROOT, RUNS
 from abr.checks.common import Verdict
 from abr.config import load
-from abr.lab.backend import NOC, Backend
-from abr.lab.scenarios import FILE, Runner, Scenarios, verdict
+from abr.lab import gen
+from abr.lab.backend import NOC, Backend, LocalBackend
+from abr.lab.clab import renew
+from abr.lab.scenarios import FILE, Record, Runner, Scenarios, verdict
+
+
+@cache
+def local_lab() -> LocalBackend:
+    """The local lab from the start, stopped when this program ends. Its keys last a day."""
+    LocalBackend(gen.FILE, gen.RUN).down()
+    try:
+        gen.check(gen.FILE, gen.RUN)
+    except ValueError:
+        renew(gen.FILE, gen.RUN)
+    lab = LocalBackend(gen.FILE, gen.RUN)
+    atexit.register(lab.down)
+    return lab
 
 
 class LabChecks:
-    def __init__(self, lab: Callable[[], Backend], limit: float, scenarios: Sequence[str]) -> None:
+    def __init__(
+        self, lab: Callable[[], Backend], limit: float = 0, scenarios: Sequence[str] = ()
+    ) -> None:
         """`limit` is for starting the lab from nothing, in seconds."""
         self._lab, self._limit, self._scenarios = lab, limit, scenarios
-        self.runs: list[dict[str, Any]] = []  # all records, also of runs that do not count
+        self.runs: list[Record] = []  # all records, also of runs that do not count
 
     @cached_property
     def _runner(self) -> Runner:
@@ -62,16 +79,15 @@ class LabChecks:
             return False, f"only in the lab or only in Section 4.5: {sorted(wrong)}"
         return len(table) == 4, f"gw-noc has exactly the {len(table)} routes of Section 4.5"
 
-    def scenario(self, name: str) -> Verdict:
+    def record(self, name: str) -> Record:
         """One run with the limits of Section 8.1, or more if the first ones do not count."""
+        [(_, one, lateness)] = load(FILE, Scenarios).choose([name], None)
+        for record in self._runner.run(name, one, lateness, 1):
+            self.runs.append(record)
+        return record
 
-        def check() -> tuple[bool, str]:
-            [(_, one, lateness)] = load(FILE, Scenarios).choose([name], None)
-            for record in self._runner.run(name, one, lateness, 1):
-                self.runs.append(record)
-            return verdict(record)
-
-        return check
+    def scenario(self, name: str) -> Verdict:
+        return lambda: verdict(self.record(name))
 
     def twice(self) -> tuple[bool, str]:
         if missing := set(self._scenarios) - {one["scenario"] for one in self.runs}:

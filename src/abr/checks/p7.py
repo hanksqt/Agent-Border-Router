@@ -2,46 +2,27 @@
 
 from __future__ import annotations
 
-import atexit
-from functools import cache
-
 import yaml
 
 from abr import ROOT, RUNS
 from abr.checks.common import ci_run, local_tests, tested
-from abr.checks.lab import LabChecks
+from abr.checks.lab import LabChecks, local_lab
 from abr.checks.report import Check
-from abr.lab import gen
-from abr.lab.backend import READY, LocalBackend
-from abr.lab.clab import renew
+from abr.lab.backend import READY
 
 FILES = {"run.json", "requests.jsonl", "events.jsonl", "executions.jsonl"}
 FAULTS = ["F1", "F2", "F3", "F4", "F6", "F7", "F8"]
 
 shown = local_tests("test_discovery")
-
-
-@cache
-def lab() -> LocalBackend:
-    """The local lab from the start, stopped when this program ends. Its keys last a day."""
-    LocalBackend(gen.FILE, gen.RUN).down()
-    try:
-        gen.check(gen.FILE, gen.RUN)
-    except ValueError:
-        renew(gen.FILE, gen.RUN)
-    lab = LocalBackend(gen.FILE, gen.RUN)
-    atexit.register(lab.down)
-    return lab
-
-
-checks = LabChecks(lab, READY, FAULTS)
+checks = LabChecks(local_lab, READY, FAULTS)
 
 
 def discovery() -> tuple[bool, str]:
     """In this lab, and in the tests also with an answer that is wrong."""
-    for domain, gateway in lab().gateways.items():
-        events = [one for one in lab().read(gateway, "events") if one["ev"] == "discovered"]
-        if lost := lab().lab.roles(domain).keys() - {one["neighbor"] for one in events}:
+    lab = local_lab()
+    for domain, gateway in lab.gateways.items():
+        events = [one for one in lab.read(gateway, "events") if one["ev"] == "discovered"]
+        if lost := lab.lab.roles(domain).keys() - {one["neighbor"] for one in events}:
             return False, f"{gateway} did not find {', '.join(sorted(lost))}"
     return shown(
         "test_discovery",
