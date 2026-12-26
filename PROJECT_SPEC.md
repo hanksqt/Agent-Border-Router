@@ -1437,7 +1437,8 @@ Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name 
 | `abr lab fault ID`, `abr lab heal` | Section 4.15 |
 | `abr lab scenario ID...` | Runs scenarios and writes run records |
 | `abr attack KIND` | Section 4.16, only with `ABR_LAB=1` |
-| `abr noc send CAPABILITY TEXT`, `abr noc load`, `abr noc ticket TEXT` | The client side: one request, a load run, a ticket. Every request gets its own context id, which is printed first. Exit code 1 means that it was not done, and 3 that nobody can say |
+| `abr noc send CAPABILITY TEXT`, `abr noc ticket TEXT` | The client side: one request, a ticket. Every request gets its own context id, which is printed first. Exit code 1 means that it was not done, and 3 that nobody can say |
+| `abr noc load CAPABILITY` | Requests at fixed times: `--rate` 20 per second, `--seconds` 12, `--work` 0.02 seconds each. With `--pause S` every task gets a second message S seconds after the first. Prints a line of `requests.jsonl` (4.13) for each message when its outcome is known |
 | `abr noc ask CAPABILITY CONTEXT` | What happened to a request with an unknown outcome (the steps in 3.20). Exit code 3 means that nobody can say yet |
 
 Expected look of the most used output:
@@ -1485,7 +1486,7 @@ A scenario run writes `runs/<UTC time>-<backend>-<scenario>-<n>/`:
 | File | Content |
 |---|---|
 | `run.json` | Scenario, backend, parameters, commit, machine facts, `t0`, all metrics of 7.6 |
-| `requests.jsonl` | One line per request: send time, duration, message id, who answered, error |
+| `requests.jsonl` | One line per message: `planned` and `sent` (when), `seconds` (how long), `message`, `context` and `task` (ids), `by` (who did it), `error` and `why`. `error` is a name from 3.20, or what httpx or the SDK calls it |
 | `events.jsonl` | The logs of all gateways, merged by time |
 | `executions.jsonl` | One line per message id that an agent worked on, written by the agents |
 
@@ -1700,8 +1701,8 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.ask` | `ask(socket, method, path, **body) -> dict`: one question to that API | 7 |
 | `abr.jsonl` | `write(file, entries)`, `read(file)`: files with one JSON value per line that a crash in the middle of a line does not harm | 6 |
 | `abr.agent.server` | `LabAgent(config)` with `run()` and `stop()`: the lab agent on the A2A SDK. Writes every message id it handled to a file, and keeps its tasks in another one | 6 |
-| `abr.noc.client` | `NocClient(http, clock, sleep)` with `connect(capability)`, `send(capability, text, context)` and `ask(capability, context)`, and `to_gateway(file)`, the name mapping transport of 4.10 | 6 |
-| `abr.noc.load` | Load generator with fixed send times (Section 7.6) | 7 |
+| `abr.noc.client` | `NocClient(http, clock, sleep)` with `connect(capability)`, `send(capability, text, context)`, `deliver(client, message)` and `ask(capability, context)`, `error_name(error)`, and `to_gateway(file)`, the name mapping transport of 4.10 | 6 |
+| `abr.noc.load` | `load(noc, capability, Plan(rate, seconds, work, pause), write)` with fixed send times (Section 7.6) | 7 |
 | `abr.discovery` | `Discovery(neighbors, dns, source, events)` with `find(domain) -> Endpoints(session, data, ttl)` before every dial, `data(domain)` for requests, and `watch(domain)`, which asks again when an answer gets old | 7 |
 | `abr.lab.gen` | Reads `lab/lab.yaml`, writes everything under `run/` | 7 |
 | `abr.lab.backend` | `Backend(file, run)`, what both labs can do: `up() -> seconds`, `down()`, `start(role)`, `signal(role, number)`, `states()`, `missing() -> what is wrong`, `fault(id) -> t0`, `heal() -> seconds`, `admin(domain, method, path, **body)`, `noc(*argv) -> command line`, `collect(folder, start)`. A role has the name of its node. `LocalBackend` | 7 |

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import signal
 import sys
 import time
@@ -340,6 +341,35 @@ def noc_ask(
             _show_answer(task)
         if not tasks:
             typer.echo("never done, sending it again is safe")
+
+
+@noc.command("load")
+def noc_load(
+    capability: ItsName,
+    rate: Annotated[float, typer.Option(help="Requests per second.")] = 20,
+    seconds: Annotated[float, typer.Option(help="For how long.")] = 12,
+    work: Annotated[float, typer.Option(help="Seconds the agent works on each.")] = 0.02,
+    pause: Annotated[
+        float | None, typer.Option(help="Send a second message into each task, this much later.")
+    ] = None,
+    config: ClientFile = CLIENT_FILE,
+) -> None:
+    """Send requests at fixed times. Prints one line of JSON for each, when its outcome is known."""
+    from a2a.utils.errors import A2AError
+
+    from abr.noc.client import NocClient, to_gateway
+    from abr.noc.load import Plan, load
+
+    def write(line: dict[str, object]) -> None:
+        typer.echo(json.dumps(line))
+
+    with _one_line_errors((*OPERATORS_MISTAKES, A2AError)):
+        name, http, plan = (
+            Capability.parse(capability),
+            to_gateway(config),
+            Plan(rate, seconds, work, pause),
+        )
+        _closing(http, load(NocClient(http), name, plan, write))
 
 
 def _closing[T](http: AsyncClient, question: Awaitable[T]) -> T:

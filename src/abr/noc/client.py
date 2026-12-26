@@ -13,7 +13,7 @@ import httpx
 from a2a.client import A2AClientError, Client, ClientCallContext, create_client
 from a2a.client import ClientConfig as SdkConfig
 from a2a.helpers import new_text_message
-from a2a.types import ListTasksRequest, Role, SendMessageRequest, StreamResponse, Task
+from a2a.types import ListTasksRequest, Message, Role, SendMessageRequest, StreamResponse, Task
 
 from abr.config import ClientConfig, load
 from abr.dataplane.errors import Code
@@ -90,11 +90,14 @@ class NocClient:
         return await create_client(url, SdkConfig(httpx_client=self.http, streaming=False))
 
     async def send(self, name: Capability, text: str, context: str) -> StreamResponse:
-        """One message, and the answer to it. After any error but `OutcomeUnknown` the agent has
-        refused it, or nobody has done anything.
-        """
-        client = await self.connect(name)
+        """One message, and the answer to it. Errors are those of `deliver`."""
         message = new_text_message(text, context_id=context, role=Role.ROLE_USER)
+        return await self.deliver(await self.connect(name), message)
+
+    async def deliver(self, client: Client, message: Message) -> StreamResponse:
+        """The answer to one message. After any error but `OutcomeUnknown` the agent has refused it,
+        or nobody has done anything.
+        """
         start_by = {"ABRP-Start-By": str(int((self._clock() + START_LIMIT) * 1000))}
         call = ClientCallContext(service_parameters=start_by)
         try:
@@ -121,10 +124,26 @@ class NocClient:
         return list(answer.tasks)
 
 
+def error_name(error: Exception) -> str:
+    """As in Section 3.20, if it is one of those, or else what httpx or the SDK calls it."""
+    if isinstance(error, OutcomeUnknown):
+        return Code.OUTCOME_UNKNOWN.name
+    code = _code(error)
+    if code is None:
+        return type(error.__cause__ or error).__name__
+    return Code(code).name if code in Code else f"JSON-RPC Error {code}"
+
+
+def _code(error: Exception) -> int | None:
+    """The SDK has it only in the text."""
+    found = re.match(r"JSON-RPC Error (-?\d+)", str(error))
+    return int(found[1]) if found else None
+
+
 def _in_doubt(error: A2AClientError) -> bool:
     """Whether an agent may have got the request, although this is all we know."""
-    if code := re.match(r"JSON-RPC Error (-?\d+)", str(error)):
-        return int(code[1]) == Code.OUTCOME_UNKNOWN
+    if code := _code(error):
+        return code == Code.OUTCOME_UNKNOWN
     match error.__cause__:
         case httpx.HTTPStatusError(response=response):
             return response.status_code >= 500
