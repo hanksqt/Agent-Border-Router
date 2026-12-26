@@ -24,6 +24,18 @@ tshark -X lua_script:wireshark/abrp.lua -d tcp.port==61179,abrp -r tests/golden/
 
 The `-d` option (Decode As in Wireshark) is only for captures without TLS like this one. Real ABRP always runs inside TLS on port 61179, so the script registers itself for that port on the TLS side. If it also took the TCP port, it would get the encrypted stream before TLS has a chance to decrypt it.
 
+`tests/golden/abrp-tls.pcapng` is a session inside TLS. Its keys are in the file, so there is nothing to set up:
+
+```
+tshark -X lua_script:wireshark/abrp.lua -Y abrp -r tests/golden/abrp-tls.pcapng
+```
+
+If you have a capture and a TLS key log in two files, this puts them together:
+
+```
+editcap --inject-secrets tls,keys.log in.pcap out.pcapng
+```
+
 ## Read the path
 
 The Info column prints the nearest domain first, so `path [hub.example east.example]` is a route that east.example announced and hub.example passed on. In the packet details it is the other way round. There the hops are in the order they have on the wire, with the origin first.

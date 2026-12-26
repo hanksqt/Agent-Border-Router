@@ -1653,12 +1653,12 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.wire.buffer` | `Reader` (`take`, `u8`, `u16`, `u64`, `lp8`, `rest`, `done`), `lp8(bytes) -> bytes` | 1 |
 | `abr.crypto.keys` | `new_key()`, `save_private(path, key)`, `load_private(path)`, `key_id(public) -> bytes`, `KeyStore.domain_key(domain, key_id)`, `KeyStore.anchor(namespace, key_id)`. The last two return the key, or the `Reason` why there is none | 1 |
 | `abr.crypto.grant` | `Grant`, `issue(private, Grant) -> bytes`, `parse(blob) -> Grant`, `check(blob, capability, origin, keys, now) -> Reason or None` | 1 |
-| `abr.pki` | `create_ca(path)`, `issue_leaf(ca, name, path)`, `server_context(...)`, `client_context(...)`, `peer_name(ssl_object) -> str or None` | 1 |
+| `abr.pki` | `create_ca(path)`, `issue_leaf(ca, name, path)`, `server_context(...)`, `client_context(...)`, `peer_name(ssl_object) -> str or None`. From Phase 3 on `log_keys(context, file)`, refused without `ABR_LAB=1` | 1 |
 | `abr.wire.messages` | `Open`, `Origin`, `Hop`, `Route`, `Update`, `Notification`, `Keepalive` | 2 |
 | `abr.wire.codec` | `encode(message) -> bytes`, `decode_header(bytes) -> (type, length)`, `decode_body(type, bytes) -> message`, `WireError(code, subcode, text)`, `UnusableRoute(capability, withdrawn, why, bad_name=False)` | 2 |
 | `abr.crypto.path` | `extend(private, route, me, direction, target) -> Route`, `check(route, me, keys) -> (Reason, domain) or None`, `is_valley_free(path) -> bool` | 2 |
-| `abr.session.fsm` | `SessionFsm(config, clock)` with `connected()`, `received(message)`, `closed(why)`, `tick()`, `shut()`, `deadline() -> float or None`. The first five return a list of actions: `Send`, `Close`, `Reset`, `SessionUp`, `SessionDown`, `Deliver` | 3 |
-| `abr.session.manager` | `SessionManager(config, core, events)` with `run()`, `shut(domain)`, `open(domain)`. The only module that opens ABRP sockets | 3 |
+| `abr.session.fsm` | `SessionFsm(config, clock)` with `connected()`, `received(message)`, `closed(why)`, `tick()`, `shut()`, `replaced()`, `open()`, `sending()`, `sent()`, `accepts() -> bool`, `deadline() -> float or None`. The first six return a list of actions: `Dial`, `Send`, `Close`, `Reset`, `SessionUp`, `SessionDown`, `Deliver` | 3 |
+| `abr.session.manager` | `SessionManager(config, core, events)` with `run()`, `shut(domain)`, `open(domain)`, `state(domain)`. The only module that opens ABRP sockets | 3 |
 | `abr.core.reasons` | `Reason`, the 20 codes of 3.13 as an enum | 1 |
 | `abr.core.checks` | `judge(route, neighbor, context) -> Reason or None` | 5 |
 | `abr.core.rib` | `RoutingCore(config, keys, clock, events)`, see below | 5 |

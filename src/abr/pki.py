@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import ssl
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -77,6 +78,13 @@ def server_context(certificate: Path, key: Path, ca: Path, alpn: str) -> ssl.SSL
 def client_context(certificate: Path, key: Path, ca: Path, alpn: str) -> ssl.SSLContext:
     """For outgoing connections. Checks the server's name and shows our own certificate."""
     return _finish(ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT), certificate, key, ca, alpn)
+
+
+def log_keys(context: ssl.SSLContext, file: Path) -> None:
+    """Lab only: writes the secrets of every connection to a file, so Wireshark can decrypt it."""
+    if os.environ.get("ABR_LAB") != "1":
+        raise PermissionError("tls_key_log is a lab switch, it needs ABR_LAB=1")
+    context.keylog_filename = str(file)
 
 
 def peer_name(connection: ssl.SSLObject | ssl.SSLSocket) -> str | None:

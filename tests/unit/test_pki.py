@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID
 
 from abr.crypto.keys import write_private
-from abr.pki import client_context, create_ca, issue_leaf, peer_name, server_context
+from abr.pki import client_context, create_ca, issue_leaf, log_keys, peer_name, server_context
 
 EAST, HUB = "gw.east.example", "gw.hub.example"
 
@@ -195,3 +195,25 @@ def test_an_environment_variable_cannot_switch_on_key_logging(lab, tmp_path, mon
     handshake(client, server)
     assert client.keylog_filename is None
     assert server.keylog_filename is None
+
+
+@pytest.mark.parametrize("value", [None, "", "0", "yes"])
+def test_keys_are_only_logged_in_the_lab(lab, tmp_path, monkeypatch, value):
+    monkeypatch.delenv("ABR_LAB", raising=False)
+    if value is not None:
+        monkeypatch.setenv("ABR_LAB", value)
+    client, server = contexts(lab)
+    with pytest.raises(PermissionError, match="ABR_LAB=1"):
+        log_keys(server, tmp_path / "keys.log")
+    handshake(client, server)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_in_the_lab_the_file_gets_the_secrets_of_every_connection(lab, tmp_path, monkeypatch):
+    monkeypatch.setenv("ABR_LAB", "1")
+    client, server = contexts(lab)
+    log_keys(server, tmp_path / "keys.log")
+    handshake(client, server)
+    handshake(client, server)
+    text = (tmp_path / "keys.log").read_text()
+    assert text.count("CLIENT_TRAFFIC_SECRET_0 ") == text.count("SERVER_TRAFFIC_SECRET_0 ") == 2
