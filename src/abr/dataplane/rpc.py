@@ -15,7 +15,8 @@ from typing import Any
 
 from abr.dataplane.errors import Code, Failed
 
-_MESSAGES = ("SendMessage", "SendStreamingMessage")
+MESSAGES = ("SendMessage", "SendStreamingMessage")  # everything else asks or stops
+STREAMS = ("SendStreamingMessage", "SubscribeToTask")
 _ABOUT_A_TASK = ("GetTask", "CancelTask", "SubscribeToTask")
 _MAX_ID = 256  # characters. The gateway remembers thousands of them
 _LINE_END = re.compile(rb"\r\n|\r|\n")
@@ -53,7 +54,7 @@ def read_call(fields: _Fields) -> Call:
         raise Failed(Code.PUSH_NOTIFICATION_NOT_SUPPORTED)
     if method == "GetExtendedAgentCard":
         raise Failed(Code.UNSUPPORTED_OPERATION)
-    if method not in (*_MESSAGES, *_ABOUT_A_TASK, "ListTasks"):
+    if method not in (*MESSAGES, *_ABOUT_A_TASK, "ListTasks"):
         raise Failed(Code.METHOD_NOT_FOUND, method)
     params = _get(fields, "params", dict)
     if params is None:
@@ -113,6 +114,11 @@ def ids(result: Any) -> list[tuple[str, str]]:
     ]
 
 
+def alike(one: str, other: str) -> bool:
+    """Whether some parser of A2A takes one name for the other."""
+    return one.replace("_", "").casefold() == other.replace("_", "").casefold()
+
+
 def _id(fields: _Fields, name: str) -> str | None:
     value = _get(fields, name, str)
     if value is not None and len(value) > _MAX_ID:
@@ -123,8 +129,8 @@ def _id(fields: _Fields, name: str) -> str | None:
 def _get[T](fields: _Fields, name: str, kind: type[T]) -> T | None:
     """One field. An empty text counts as none, as in protobuf."""
     for other in fields:
-        if other != name and other.replace("_", "").casefold() == name.casefold():
-            raise Failed(Code.INVALID_PARAMS, f"{other} is not a name in A2A, use {name}")
+        if other != name and alike(other, name):
+            raise Failed(Code.INVALID_PARAMS, f"{other[:40]} is not a name in A2A, use {name}")
     value = fields.get(name)
     if value is None or value == "":
         return None
@@ -137,6 +143,6 @@ def _no_name_twice(pairs: Iterable[tuple[str, Any]]) -> _Fields:
     fields: _Fields = {}
     for name, value in pairs:
         if name in fields:
-            raise ValueError(f"{name} appears twice in one object")
+            raise ValueError(f"{name[:40]!r} appears twice in one object")
         fields[name] = value
     return fields

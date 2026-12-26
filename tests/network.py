@@ -90,7 +90,7 @@ def make_core(domain, neighbors, *, clock=None, **settings):
     config = CoreConfig(domain, PRIVATE[domain], policies, **settings)
     clock, log = clock or Clock(), Log()
     core = RoutingCore(config, KEYS, clock, log)
-    core.config, core.clock, core.log = config, clock, log
+    core.clock, core.log = clock, log
     return core
 
 

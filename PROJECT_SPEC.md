@@ -833,9 +833,10 @@ A sender does not queue messages. For each neighbor it keeps a list of capabilit
 
 Which route a request uses:
 
-1. **First gateway, new request:** the best route of the longest announced name that covers the requested one.
-2. **Every later gateway:** the best route of exactly the name in the URL. No second longest match. The first gateway writes the announced name into the `/fwd/` URL.
+1. **First gateway, new request:** the best route of the longest announced name that covers the requested one. It writes the announced name into the `/fwd/` URL and the route's origin into `ABRP-Origin`.
+2. **Every later gateway:** the best route of exactly the name in the URL that starts at exactly this origin. No second longest match and no other provider, because the first gateway has already written down who does the work. If there is no such route, the answer is `NO_ROUTE` and the first gateway chooses again.
 3. **Follow-up:** Section 3.21.
+4. **For a neighbor,** a gateway uses only routes that it may announce to that neighbor (rules 2 and 3 of Section 3.15). For all others the answer is `NO_ROUTE`. So an export list also says who may use a capability.
 
 Headers between gateways:
 
@@ -843,7 +844,7 @@ Headers between gateways:
 |---|---|
 | `ABRP-Via` | Domains the request has passed, in order, each gateway adds its own at the end |
 | `ABRP-Requested` | The capability the client asked for, which can be more specific than the announced name |
-| `ABRP-Origin` | Only on follow-ups: the domain that owns the task |
+| `ABRP-Origin` | The domain whose agent has to answer |
 | `ABRP-Start-By` | Milliseconds since 1970. No gateway may send the request on after this time. Set by the first gateway |
 | `ABRP-Served-By` | On the answer: the domain whose agent answered |
 
@@ -851,7 +852,7 @@ Headers between gateways:
 2. On the WAN side the last entry of `ABRP-Via` MUST be the domain in the caller's certificate, otherwise `NOT_PERMITTED`.
 3. A gateway that finds itself in `ABRP-Via`, or finds 16 entries, answers `LOOP_DETECTED`. This is the same idea as CDN-Loop (RFC 8586).
 4. Right before a gateway sends a request on, to another gateway or to an agent, it compares `ABRP-Start-By` with its own clock. If the time has passed, it answers `TOO_LATE` and does nothing else.
-5. Only these request headers are passed on: `Content-Type`, `Accept`, `A2A-Version`, `A2A-Extensions`, `traceparent`. Credentials of the client never leave its domain.
+5. Only these request headers are passed on: `Content-Type`, `Accept`, `A2A-Version`, `A2A-Extensions`, `traceparent`. Credentials of the client never leave its domain. Of the answer's headers these come back: `Content-Type`, `Cache-Control`, `A2A-Extensions`, `ABRP-Served-By`.
 6. The first gateway accepts only `SendMessage`, `SendStreamingMessage`, `GetTask`, `ListTasks`, `CancelTask` and `SubscribeToTask`. Methods about push notification configs get -32003, `GetExtendedAgentCard` gets -32004, everything else gets -32601.
 7. The JSON-RPC body is passed on byte for byte. Streams are passed on as they arrive.
 
@@ -870,6 +871,8 @@ Headers between gateways:
 1. The first gateway makes at most four attempts for one request. Transit and origin gateways never retry. If they did, delays and duplicates would multiply at every hop.
 2. A stream that breaks after its first event ends with one last event that carries `OUTCOME_UNKNOWN`. It is never retried, not even for a safe capability, because the client already has part of an answer.
 3. When an agent is declared down or a session ends, requests that wait for it end at once and do not wait for the read timer.
+4. An error with `ABRP-Served-By` is the agent's own, whatever its code. The agent has done something, so nobody tries again. Without that header the error comes from the next gateway.
+5. Once an attempt has ended as unknown, only an answer of an agent changes that. If the next attempt ends with `NO_ROUTE`, the client still gets `OUTCOME_UNKNOWN`, because the first one may have been done.
 
 Errors are JSON-RPC errors with HTTP status 200. Each carries a `google.rpc.ErrorInfo` detail with domain `abrp`, the name below as reason, and metadata (capability, gateway, and what was tried).
 
@@ -902,8 +905,8 @@ The same steps work when the client's connection to its own gateway broke. For t
 1. The first gateway remembers for each task id and context id it sees in an answer: which client asked, which domain is the origin, and under which announced name. A context id that the client chose itself is remembered **before** the request is sent on. If another attempt goes to another origin, the new origin replaces the old one. If the request was certainly not done, the entry is removed again.
 2. The origin gateway remembers in the same way which domain asked (the first entry of `ABRP-Via`).
 3. Transit gateways remember nothing.
-4. For a follow-up, the first gateway sets `ABRP-Origin` and uses the best route **that starts at that origin**, even if another provider's route is better now. Every later gateway does the same for the exact name in the URL.
-5. If no route to the origin is left after the waits of Section 3.20, the answer is `TASK_OWNER_UNREACHABLE`.
+4. For a follow-up, the first gateway takes `ABRP-Origin` from its memory and uses the best route **that starts at that origin**, even if another provider's route is better now.
+5. If no route to the origin is left after the waits of Section 3.20, the answer is `TASK_OWNER_UNREACHABLE`. **Known limit:** this also happens when the owner lives but no neighbor tells about it any more, because a gateway announces only its best route for a name. Example: a task runs at west, east comes back, and gw-hub announces only east again. BGP has the same gap and closes it with ADD-PATH (RFC 7911, stretch S8).
 6. At the first and at the origin gateway, a task id that is unknown or belongs to another client or domain gets A2A's own error -32001 (task not found) with the reason `TASK_NOT_FOUND`. The two cases look the same on purpose.
 7. An unknown context id is allowed in a new message, because A2A lets clients choose one. A known one that belongs to somebody else gets -32001.
 8. `ListTasks` goes to the current best route, or to the owner of the given context id. The first and the origin gateway remove every task whose id and context both do not belong to the caller, lower `totalSize` accordingly, and remember the ids of the rest. Once the memory has had to drop its oldest ids, `ListTasks` with an unknown context id gets -32001 as well, because an empty list would say that nothing was done.
@@ -912,9 +915,9 @@ The same steps work when the client's connection to its own gateway broke. For t
 ### 3.22 Agent cards
 
 1. The origin gateway fetches the card with every probe and puts the SHA-256 of the raw bytes into ORIGIN.
-2. `/fwd/.../.well-known/agent-card.json` returns the raw bytes unchanged at every hop.
-3. The first gateway compares the digest with the signed one. If they differ, it asks again after 100 ms, up to three times, because the agent may just have changed its card. Then it answers HTTP 502 with `CARD_DIGEST_MISMATCH`. No route gives HTTP 404, an unreachable next hop HTTP 502.
-4. For its client, the first gateway then edits a copy: `supportedInterfaces` becomes one JSONRPC 1.0 entry with its own LAN URL, `signatures` is removed because the content changed, `pushNotifications` and `extendedAgentCard` become false. It adds `Cache-Control: max-age=5` and an `ETag`.
+2. `/fwd/.../.well-known/agent-card.json` takes the same `ABRP-` headers as a request and returns the raw bytes unchanged at every hop.
+3. The first gateway compares the digest with the signed one. If they differ, it asks again after 100 ms, up to three times, because the agent may just have changed its card. Then it answers HTTP 502 with `CARD_DIGEST_MISMATCH`. No route gives HTTP 404, an unreachable next hop 502, a caller that may not ask 403, bad headers 400, a loop 508.
+4. For its client, the first gateway then edits a copy: `supportedInterfaces` becomes one JSONRPC 1.0 entry with its own LAN URL, the fields in which A2A 0.3 kept the agent's address are removed, `signatures` is removed because the content changed, `pushNotifications` and `extendedAgentCard` become false. It adds `Cache-Control: max-age=5` and an `ETag`.
 
 ### 3.23 Finding a neighbor through DNS
 
@@ -942,6 +945,7 @@ gw.east.example. 60 IN SVCB 2 . alpn="http/1.1" port=8443  ipv4hint=203.0.113.6 
 | Transit hides a withdrawal | Lifetime, signed by the origin | Up to 60 s. Requests fail with `NO_ROUTE` or go through another route in that time |
 | Forged DNS answer | TLS names | No session with that neighbor, which is a denial of service |
 | Flood of routes | `max_routes`, cheap checks first, one event loop turn after each update | One neighbor can still use a lot of CPU below that limit. There is no rate limit |
+| A neighbor guesses the name of a capability nobody announced to it | The export rules hold for requests too (3.19) | None known |
 | A client or domain asks for somebody else's task | Section 3.21, fail closed | A transit knows the ids of tasks that pass through it |
 | Loops on the data plane while routes change | `ABRP-Via` | None known |
 | Request executed twice, or long after the client gave up | Retry rule, start limit, asking by context id (3.20) | A client that sends again without asking. An agent that was frozen itself can start what it had already received |
@@ -1070,7 +1074,7 @@ Everything runs in one process and one asyncio event loop. There are no locks, b
 
 1. noc-ops asks `gw.noc.example` for the card of `netops.example/change.apply.srlinux`. gw-noc finds the longest covering route (`change.apply`, path east), fetches the raw card through that path, checks the digest and returns an edited copy whose URL points back at gw-noc.
 2. noc-ops, an unmodified A2A client, sends `SendMessage` to that URL.
-3. gw-noc looks up the route again, adds `ABRP-Via: noc.example`, `ABRP-Requested` and `ABRP-Start-By`, and posts the same body to `https://gw.east.example:8443/fwd/netops.example/change.apply`.
+3. gw-noc looks up the route again, adds `ABRP-Via: noc.example`, `ABRP-Origin: east.example`, `ABRP-Requested` and `ABRP-Start-By`, and posts the same body to `https://gw.east.example:8443/fwd/netops.example/change.apply`.
 4. gw-east checks the caller's certificate and `ABRP-Via`, finds its local agent under that exact name and posts the body to agent-east.
 5. The answer travels back. gw-east notes "task X belongs to noc.example", gw-noc notes "task X of client noc-ops belongs to east.example under change.apply".
 6. If agent-east is gone, step 4 fails before anything was sent. gw-east withdraws the route and answers `NO_ROUTE` or `NEXT_HOP_UNREACHABLE`. gw-noc waits 50 ms, looks again and finds the path hub, west.
@@ -1663,11 +1667,15 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.core.reasons` | `Reason`, the 20 codes of 3.13 as an enum | 1 |
 | `abr.core.checks` | `judge(route, neighbor, context) -> (Reason, domain) or None`, `Context(config, keys, now)`, `CoreConfig`, `Policy` (one neighbor's role, lists and `prefer`), `Mode`, `allows(entries, capability) -> bool` | 5 |
 | `abr.core.rib` | `RoutingCore(config, keys, clock, events)`, see below | 5 |
-| `abr.dataplane.forward` | `Forwarder.handle(request, side) -> response`, side is `lan` or `wan` | 6 |
+| `abr.dataplane.forward` | `Forwarder(core, wire, owners, agents, events, clock, base_url)` with `handle(request, side)`, `card(request, side)`, `catalog(request)`, side is `lan` or `wan` | 6 |
+| `abr.dataplane.exchange` | `Wire(transport, clock)` with `send(method, url, headers, content, start_by) -> Exchange` and `gone(host)`. Failures are `NotSent`, `TooLate` (both certain) and `Lost` (unknown) | 6 |
+| `abr.dataplane.rpc` | What a gateway reads in A2A's JSON: `parse(body)`, `read_call(fields) -> Call`, `read_answer(body)`, `read_event(event)`, `ids(result)` | 6 |
+| `abr.dataplane.notes` | `Notes(owners, events, call, who, name)`: the rules of 3.21 for one request | 6 |
+| `abr.transport` | `ByAddress(find, context, source)`, the httpx transport that connects by address and checks by name | 6 |
 | `abr.dataplane.owners` | `Owners(file, size)`, `remember(kind, id, who, origin, name) -> entry`, `find(kind, id, who, capability) -> entry or None`, `foreign(kind, id, who) -> bool`, `forget(kind, id, entry)`, `forgetful` | 6 |
-| `abr.dataplane.cards` | `raw_card(best)`, `client_card(raw, capability, base_url) -> bytes` | 6 |
-| `abr.dataplane.errors` | The table of 3.20 as constants, `jsonrpc_error(id, code, **metadata)` | 6 |
-| `abr.dataplane.listeners` | WAN and LAN ASGI apps, the uvicorn protocol class that exposes the client certificate | 6 |
+| `abr.dataplane.cards` | `client_card(raw, capability, base_url) -> bytes` | 6 |
+| `abr.dataplane.errors` | `Code` (the table of 3.20 and the codes of A2A), `Failed(code, why, answer)`, `jsonrpc_error(id, code, why, **metadata)` | 6 |
+| `abr.dataplane.listeners` | `lan_app(forwarder)`, `wan_app(forwarder)`, `Listener(app, context)`: a uvicorn server that tells the app who the client is | 6 |
 | `abr.health` | `AgentMonitor(agent, on_up, on_down)` with `failed_now()` for refused connections | 6 |
 | `abr.events` | `EventLog.write(ev, **fields)`, one JSON line each | 3 |
 | `abr.cli` | The typer app. Every phase adds its commands | 1 on |
@@ -1700,8 +1708,10 @@ The routing core, the heart of the project:
 | `next_update(domain) -> Update or None` | What to send to this neighbor now (Section 3.17). Called until it returns None |
 | `on_change(domain)` | Callback: there may be something to send |
 | `best_for(capability) -> Best or None` | Longest match, for the first gateway |
-| `best_exact(name) -> Best or None` | For later gateways |
-| `best_to(name, origin) -> Best or None` | For follow-ups |
+| `best_exact(name) -> Best or None` | What `abr show route` prints |
+| `best_to(name, origin) -> Best or None` | For follow-ups, and for every gateway after the first |
+| `open_to(domain, name, via) -> bool` | Whether this neighbor may know and use our way through `via` (Section 3.15) |
+| `catalog()` | All names with a valid route now, with their safe flag |
 
 ### 5.3 Pinned versions
 
@@ -2358,6 +2368,7 @@ Only after v1.0.0, each as its own small project with its own check.
 | S5 | Replay the event logs of real runs against the TLA+ model | Evidence that the code behaves like the model, and not only like the tests |
 | S6 | IPv6 | |
 | S7 | Signed lists of a domain's providers, like ASPA | Catches two neighbors that lie together, within limits |
+| S8 | One route per origin instead of one per name, like ADD-PATH (RFC 7911) | A task stays reachable when its provider is no longer the best one (Section 3.21, rule 5) |
 
 ## 7. Verification
 
@@ -2961,7 +2972,7 @@ Opened, cloned or downloaded on December 25, 2026 unless noted. RFCs are cited f
 
 **RFCs** (https://www.rfc-editor.org/rfc/rfcNNNN.html)
 
-13. BGP: 4271 (protocol), 2918 (route refresh), 4486 (Cease subcodes), 4724 (End-of-RIB), 7606 (error handling), 8212 (default deny), 8326 (graceful shutdown), 9687 (send hold timer)
+13. BGP: 4271 (protocol), 2918 (route refresh), 4486 (Cease subcodes), 4724 (End-of-RIB), 7606 (error handling), 8212 (default deny), 7911 (ADD-PATH, stretch S8), 8326 (graceful shutdown), 9687 (send hold timer)
 14. Routing security: 6811 (origin validation), 9582 (ROA), 9319 (maxLength), 8205 (BGPsec), 7908 (route leaks), 9234 (roles)
 15. Others: 9846 (TLS 1.3, July 2026, replaces 8446), 7301 (ALPN), 8032 (Ed25519), 9460 (SVCB), 8586 (CDN-Loop), 9110 (HTTP, safe methods), 9421 and 9530 (stretch S1), 7942 (implementation status), 2119 and 8174 (key words), 5737 and 6761 (documentation addresses and names)
 

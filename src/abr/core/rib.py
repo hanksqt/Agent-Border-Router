@@ -49,6 +49,15 @@ class Best:
     def path(self) -> list[str]:
         return [hop.domain for hop in self.route.path]
 
+    @property
+    def origin(self) -> str:
+        return self.route.path[0].domain if self.route.path else self.via
+
+    @property
+    def safe(self) -> bool:
+        """A request can be repeated without harm. The origin signs this."""
+        return bool(self.route.origin.flags & SAFE)
+
 
 class _Session:
     """Two of the three tables for one neighbor. They live as long as the session."""
@@ -63,7 +72,7 @@ class _Session:
 class RoutingCore:
     def __init__(self, config: CoreConfig, keys: KeyStore, clock: Clock, events: Events) -> None:
         self.on_change: Callable[[str], None] = lambda domain: None
-        self._config = config
+        self.config = config
         self._keys = keys
         self._clock = clock
         self._events = events
@@ -112,7 +121,7 @@ class RoutingCore:
                 del session.told[name]
                 return Update(withdrawn=(name,))
             session.told[name] = route
-            config = self._config
+            config = self.config
             direction = LEAVES[config.neighbors[domain].role]
             return Update(route=extend(config.private, route, config.domain, direction, domain))
         if session.first_table:
@@ -122,21 +131,26 @@ class RoutingCore:
 
     def _export(self, domain: str, name: Capability) -> Route | None:
         """The route this neighbor may know now (Section 3.15), without our own hop."""
-        best, neighbors = self._best.get(name), self._config.neighbors
+        best = self._best.get(name)
         if not best or domain in best.path or len(best.path) == MAX_HOPS:
             return None
+        return best.route if self.open_to(domain, name, best.via) else None
+
+    def open_to(self, domain: str, name: Capability, via: str) -> bool:
+        """Whether this neighbor may know our way through `via`, and so whether it may use it."""
+        neighbors = self.config.neighbors
         if not allows(neighbors[domain].exports, name):
-            return None
-        ours = best.via == self._config.domain
-        if ours or Role.PROVIDER in (neighbors[best.via].role, neighbors[domain].role):
-            return best.route
-        return None  # what a peer or a provider told us is only for customers
+            return False
+        if via == self.config.domain:
+            return True
+        # What a peer or a provider told us is only for customers
+        return Role.PROVIDER in (neighbors[via].role, neighbors[domain].role)
 
     # From the agent monitor
 
     def local_up(self, name: Capability, grant: bytes, safe: bool, card_digest: bytes) -> None:
         issued = int(self._clock.time() * 1000)
-        origin = Origin(issued, self._config.lifetime, SAFE if safe else 0, card_digest)
+        origin = Origin(issued, self.config.lifetime, SAFE if safe else 0, card_digest)
         self._local[name] = Route(name, origin, (), grant)
         self._decide([name])
 
@@ -178,7 +192,7 @@ class RoutingCore:
 
     def reconfigure(self, config: CoreConfig, keys: KeyStore) -> None:
         """New lists, keys or mode for the same neighbors: judge every stored route again."""
-        self._config, self._keys = config, keys
+        self.config, self._keys = config, keys
         for domain, session in self._sessions.items():
             for name, heard in session.heard.items():
                 session.heard[name] = self._judged(domain, heard.route)
@@ -199,10 +213,14 @@ class RoutingCore:
         """The best route that starts at this domain, for follow-ups to a task."""
         return self._choose(name, origin)
 
+    def catalog(self) -> list[tuple[Capability, bool]]:
+        """Every name with a valid route now, and whether it is safe."""
+        return [(name, self._best[name].safe) for name in sorted(self._best, key=str)]
+
     # The decision
 
     def _judged(self, domain: str, route: Route) -> Heard:
-        context = Context(self._config, self._keys, self._clock.time())
+        context = Context(self.config, self._keys, self._clock.time())
         heard = Heard(route, judge(route, domain, context))
         if heard.refused:
             reason, who = heard.refused
@@ -218,7 +236,7 @@ class RoutingCore:
 
     def _choose(self, name: Capability, origin: str | None = None) -> Best | None:
         """Section 3.14."""
-        me = self._config.domain
+        me = self.config.domain
         if name in self._local and origin in (None, me):
             return Best(me, self._local[name])
         usable = [
@@ -232,7 +250,7 @@ class RoutingCore:
         return min(usable, key=self._rank, default=None)
 
     def _rank(self, best: Best) -> tuple[int, int, str]:
-        policy = self._config.neighbors[best.via]
+        policy = self.config.neighbors[best.via]
         return -PREFERENCE[policy.role] - policy.prefer, len(best.route.path), best.via
 
     def _decide(self, names: Iterable[Capability]) -> None:

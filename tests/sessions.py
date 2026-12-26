@@ -34,11 +34,14 @@ async def find(domain):
 
 
 def make_certificates(folder):
-    """Two CAs that do not know each other, each with a certificate for every gateway."""
+    """Two CAs that do not know each other, with the same names (Section 4.8)."""
     for name in ("ca", "other"):
         ca = create_ca(folder / name)
+        for client in ("noc-ops", "noc-guest"):
+            issue_leaf(ca, f"{client}.{NOC}", folder / name / f"{client}.{NOC}")
         for domain in NUMBER:
             issue_leaf(ca, f"gw.{domain}", folder / name / domain)
+            issue_leaf(ca, f"agent.{domain}", folder / name / f"agent.{domain}")
     return folder
 
 
