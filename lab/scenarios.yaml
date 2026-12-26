@@ -3,6 +3,7 @@
 #
 # path:  how gw-noc reaches the capability in the end, nearest domain first
 # drops: sessions that this fault ends. If any other session ends, the run does not count
+# show:  what else the result line says, without a limit
 # safe:  the capability may be done twice. For all others that is a limit of 0 without a word here
 
 scenarios:
@@ -30,6 +31,13 @@ scenarios:
     drops: [[noc.example, east.example], [hub.example, east.example]]
     at_most: {reroute: 3}
     at_least: {unknown: 1}
+  F5:
+    title: Link between noc and east cut silently
+    fault: F5
+    path: hub east
+    drops: [[noc.example, east.example]]
+    at_most: {failed: 5, reroute: 3}
+    show: [path]
   F6:
     title: Drain, then stop the agent
     fault: F6
@@ -54,8 +62,37 @@ scenarios:
     path: hub east
     drops: [[noc.example, east.example]]
     at_least: {followed.agent-east: 1}
+  # One minute after the fault, long enough for 20 times the hold time
+  N1:
+    title: 10 ms more per direction
+    fault: N1
+    seconds: 63
+    drops: &all
+      - [noc.example, east.example]
+      - [noc.example, hub.example]
+      - [noc.example, rogue.example]
+      - [hub.example, east.example]
+      - [hub.example, west.example]
+      - [hub.example, rogue.example]
+    at_most: {failed: 0, lost: 0, slower: 0.06}
+    at_least: {slower: 0.015}  # one round trip more is 20 ms, and nothing means that no delay was there
+  N2:
+    title: Nothing reaches gw-east, but it can still send
+    fault: N2
+    path: hub west
+    drops: [[noc.example, east.example], [hub.example, east.example]]
+    at_most: {reroute: 4}
+  N3:
+    title: 20 percent loss at noc and east
+    fault: N3
+    rate: 4
+    seconds: 63
+    drops: *all
+    show: [failed, lost]
 
 groups:
+  faults:
+    scenarios: [F1, F2, F3, F4, F5, F6, F7, F8, N1, N2, N3]
   ci:
     scenarios: [F1, F2, F3, F4, F6, F7, F8]
     # Shared runners stall now and then. They prove that it works, and never how fast

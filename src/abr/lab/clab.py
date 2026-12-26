@@ -6,7 +6,7 @@ import json
 import re
 import subprocess
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from pathlib import Path
 from signal import Signals
@@ -17,13 +17,19 @@ import yaml
 
 from abr import ROOT, LabNotReady, jsonl
 from abr.lab import gen
-from abr.lab.backend import NOC, STOP, Backend, LocalBackend, processes
+from abr.lab.backend import EAST, NOC, STOP, Backend, LocalBackend, processes
 
 TOPOLOGY = ROOT / "lab/abr.clab.yml"
 NAME = "abr"  # of the lab, as in the topology file
 IMAGE = "abr-node:0.1"
 ABR = ["python", "-P", "-m", "abr"]
 OUTPUT = "/var/log/abr/out.log"
+# Undoes all that _cut and _spoil can do. Most of it is not there, so errors mean nothing
+HEAL = """
+ip rule del prio 100; ip rule del prio 101
+for port in 1 2 3 4 5; do tc qdisc del dev eth$port root; done
+true
+"""
 
 
 class ClabBackend(Backend):
@@ -45,6 +51,41 @@ class ClabBackend(Backend):
         self.commands |= dict.fromkeys(self.agents, agent)
         self.commands |= dict.fromkeys(self.gateways.values(), gateway)
         self.containers: dict[str, str] = {}  # once somebody has looked
+
+    def missing(self) -> list[str]:
+        """Also what a fault has left on inet. Nobody else would notice a delay."""
+        found = super().missing()
+        if "inet" in self.containers.values():
+            for line in self._exec("inet", "sh", "-c", "ip rule; tc qdisc").splitlines():
+                if "blackhole" in line or "netem" in line:
+                    found.append(f"inet still has a fault: {' '.join(line.split())}")
+        return found
+
+    def heal(self) -> float:
+        self._exec("inet", "sh", "-c", HEAL)
+        return super().heal()
+
+    def faults(self) -> dict[str, Callable[[], object]]:
+        return super().faults() | {
+            "F5": self._cut,
+            "F8": self._cut,
+            "N1": lambda: self._spoil("delay 10ms", 1, 2, 3, 4, 5),
+            "N2": lambda: self._spoil("loss 100%", 2),
+            "N3": lambda: self._spoil("loss 20%", 1, 2),
+        }
+
+    def _cut(self) -> None:
+        """Nothing gets from gw-noc to gw-east any more or back, and nobody hears about it."""
+        noc, east = (self.lab.domains[domain].wan for domain in (NOC, EAST))
+        there = f"ip rule add from {noc} to {east} blackhole prio 100"
+        self._exec(
+            "inet", "sh", "-c", f"{there} && ip rule add from {east} to {noc} blackhole prio 101"
+        )
+
+    def _spoil(self, how: str, *ports: int) -> None:
+        """For everything that leaves inet through these ports."""
+        each = [f"tc qdisc add dev eth{port} root netem {how}" for port in ports]
+        self._exec("inet", "sh", "-c", " && ".join(each))
 
     def look(self) -> dict[str, str]:
         """The nodes whose containers run, by the ID of the container."""
@@ -121,6 +162,9 @@ class ClabBackend(Backend):
         return self._exec(role, "tail", "--lines=1", OUTPUT).strip() or "it said nothing"
 
     def stop(self) -> None:
+        """Also a load that goes on because somebody has only interrupted its docker exec."""
+        with suppress(LabNotReady):  # there is none
+            self._exec(self.lab.domains[NOC].host, "pkill", "--full", "abr noc load")
         for role, _ in self.processes().values():
             with suppress(LabNotReady):  # it has just ended by itself
                 self.kill(role, Signals.SIGKILL)

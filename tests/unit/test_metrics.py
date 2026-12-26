@@ -34,10 +34,12 @@ def measured(requests=(), events=(), executions=(), capability=APPLY):
 
 
 def test_nothing_failed():
-    lines = [request(999.95), request(1000.03, 0.05), request(1000.08, 0.01)]
-    found = measured(lines)
-    assert (found["requests"], found["failed"], found["errors"], found["unknown"]) == (3, 0, {}, 0)
-    assert found["reroute"] == pytest.approx(0.08)  # of the first one after the fault, not 0.09
+    """The fault needs a moment. Until then the old way still answers, and that proves nothing."""
+    lines = [request(999.95), request(1000.03, 0.01), request(1000.08, 0.05), request(1000.13, 0.1)]
+    found = measured(lines, [changed(1000.06, [WEST, HUB])])
+    assert (found["requests"], found["failed"], found["errors"], found["unknown"]) == (4, 0, {}, 0)
+    assert found["reroute"] == pytest.approx(0.13)  # of the first one after the change
+    assert measured(lines)["reroute"] is None  # nothing had to move
 
 
 def test_some_failed():
@@ -57,7 +59,8 @@ def test_some_failed():
 
 
 def test_only_one_under_way_failed():
-    lines = [request(999.99, 0.02, UNKNOWN), request(1000.04, 0.03)]
+    """What was sent before the fault proves nothing, even if it was sent after the failed one."""
+    lines = [request(999.98, 0.03, UNKNOWN), request(999.99, 0.001), request(1000.04, 0.03)]
     assert measured(lines)["reroute"] == pytest.approx(0.07)
 
 
@@ -97,6 +100,36 @@ def test_when_the_routes_were_settled():
 def test_the_last_route_is_gone():
     gone = event(1001, "best_changed", capability=APPLY, via=None, path=[])
     assert measured(events=[gone])["path"] == ""
+
+
+# lost and slower: what a bad line does
+
+
+def down(t, domain, neighbor):
+    return event(t, "session_down", domain, neighbor=neighbor, why="silence")
+
+
+def test_sessions_that_were_lost():
+    """Both ends of a session write down its end, or only one of them."""
+    once = [down(1001, NOC, EAST), down(1001.2, EAST, NOC)]
+    again = [down(1005, EAST, NOC), down(1005.1, NOC, EAST)]
+    others = [down(1002, NOC, HUB), down(1002, HUB, WEST), down(1003, WEST, HUB)]
+    outside = [down(999, NOC, HUB), down(1009.5, NOC, EAST)]
+    assert measured(events=[])["lost"] == 0
+    assert measured(events=once)["lost"] == 1
+    assert measured(events=once + outside)["lost"] == 1
+    assert measured(events=once + again)["lost"] == 2
+    assert measured(events=once + again + others)["lost"] == 4
+
+
+def test_how_much_longer_a_request_takes():
+    """Medians, and only of requests that were answered."""
+    before = [request(990 + n, seconds) for n, seconds in enumerate((0.02, 0.01, 0.4))]
+    after = [request(1000 + n, seconds) for n, seconds in enumerate((0.05, 3, 0.04))]
+    failed = [request(995, 0, "NO_ROUTE"), request(1005, 9, UNKNOWN)]
+    assert measured(before + after + failed)["slower"] == pytest.approx(0.03)
+    assert measured(before + failed)["slower"] is None
+    assert measured(after + failed)["slower"] is None
 
 
 # What the agents say
@@ -178,9 +211,6 @@ def test_an_error_before_the_fault():
 
 
 def test_sessions_that_may_end():
-    def down(t, domain, neighbor):
-        return event(t, "session_down", domain, neighbor=neighbor, why="silence")
-
     drops = [(NOC, EAST)]
     after = [down(1001, NOC, EAST), down(1001, EAST, NOC)]
     assert judged(events=after, drops=drops) == []
@@ -198,11 +228,14 @@ def test_sessions_that_may_end():
 # Limits
 
 
-def record(metrics, at_most=None, at_least=None, path=None):
+def record(metrics, at_most=None, at_least=None, path=None, show=()):
     """What a run.json says about its result."""
     found = measured([request(999.9)] * 240) | metrics
     return {
         "metrics": found,
+        "t0": T0,
+        "healed": T0 + 60.2,
+        "show": show,
         "problems": [],
         "path": path,
         "at_most": at_most or {},
@@ -224,6 +257,7 @@ def test_within_the_limits():
         ({"reroute": 0.51}, {"at_most": {"reroute": 0.5}}, "reroute is 0.51, the limit is 0.5"),
         ({"reroute": None}, {"at_most": {"reroute": 3}}, "reroute is None, the limit is 3"),
         ({"unknown": 0}, {"at_least": {"unknown": 1}}, "unknown is 0, but at least 1 has to be"),
+        ({"slower": None}, {"at_least": {"slower": 0.02}}, "slower is None, but at least 0.02 has"),
         (
             {"followed": {"agent-west": 9}},
             {"at_least": {"followed.agent-east": 1}},
@@ -235,7 +269,7 @@ def test_within_the_limits():
 )
 def test_beyond_the_limits(metrics, limits, why):
     passed, text = verdict(record(metrics, **limits))
-    assert (passed, text.split("; ")[-1]) == (False, why)
+    assert (passed, text.split("; ")[-1][: len(why)]) == (False, why)
 
 
 def test_a_run_that_does_not_count_is_never_a_success():
@@ -267,10 +301,26 @@ def test_a_run_that_does_not_count_is_never_a_success():
             {"at_least": {"followed.agent-east": 1}, "path": "hub east"},
             "follow-up answered by agent-east over hub east",
         ),
+        (
+            {"failed": 1, "reroute": 1.23, "path": "hub east"},
+            {"at_most": {"failed": 5, "reroute": 3}, "path": "hub east", "show": ["path"]},
+            "1 of 240 failed (limit 5), reroute 1.23 s (limit 3), path is hub east",
+        ),
+        (
+            {"failed": 0, "lost": 0, "slower": 0.0214},
+            {"at_most": {"failed": 0, "lost": 0, "slower": 0.06}, "at_least": {"slower": 0.02}},
+            "0 of 240 failed, no session lost in 60 s, median request time grows by 21 ms",
+        ),
+        (
+            {"failed": 12, "lost": 1},
+            {"show": ["failed", "lost"]},
+            "12 of 240 failed, 1 session lost in 60 s",
+        ),
+        ({"lost": 3}, {"show": ["lost"]}, "3 sessions lost in 60 s"),
     ],
 )
 def test_the_words_for_a_run(metrics, limits, text):
-    """As in the check of Phase 7."""
+    """As in the checks of Phases 7 and 8."""
     assert verdict(record(metrics, **limits)) == (True, text)
 
 
@@ -292,12 +342,26 @@ def test_the_limits_of_section_8_1(book):
         "F2": {"reroute": 3} | once,
         "F3": {"failed": 2, "reroute": 0.5} | once,
         "F4": {"reroute": 3} | once,
+        "F5": {"failed": 5, "reroute": 3} | once,
         "F6": {"failed": 0} | once,
         "F7": {"failed": 0} | safe,  # whoever may ask again may also get it done twice
         "F8": once,
+        "N1": {"failed": 0, "lost": 0, "slower": 0.06} | once,
+        "N2": {"reroute": 4} | once,
+        "N3": once,  # report only
     }
-    assert all(one.rate * one.seconds == 240 for name, one in chosen.items() if name != "F8")
+    assert chosen["N1"].at_least == {"slower": 0.015}
+    assert {chosen[name].seconds for name in ("N1", "N3")} == {63}  # one minute after the fault
+    others = chosen.keys() - {"F8", "N1", "N3"}
+    assert all(chosen[name].rate * chosen[name].seconds == 240 for name in others)
     assert [name for name, one in chosen.items() if one.safe] == ["F7"]
+
+
+def test_the_faults_of_the_containers(book):
+    """The strict limits, unlike those for CI."""
+    chosen = book.choose([], "faults")
+    assert [name for name, _, _ in chosen] == [*(f"F{n}" for n in range(1, 9)), "N1", "N2", "N3"]
+    assert chosen == book.choose([name for name, _, _ in chosen], None)
 
 
 def test_a_group_has_its_own_limits(book):
@@ -319,7 +383,7 @@ def test_a_group_has_its_own_limits(book):
     ("names", "group", "why"),
     [
         (["F9"], None, "there is no scenario F9, only F1, F2"),
-        ([], "all", "there is no group all, only ci"),
+        ([], "all", "there is no group all, only faults, ci"),
         ([], None, "name scenarios or a group"),
     ],
 )
@@ -335,6 +399,7 @@ def test_a_scenario_that_does_not_exist(book, names, group, why):
         (lambda tree: tree["scenarios"]["F2"]["at_least"].update({"bye.x": 1}), "no metric is bye"),
         (lambda tree: tree["scenarios"]["F2"]["at_least"].update(by=1), "no metric is by"),
         (lambda tree: tree["scenarios"]["F2"]["at_least"].update({"failed.x": 1}), "no metric is"),
+        (lambda tree: tree["scenarios"]["N3"].update(show=["losst"]), "no metric is losst"),
         (lambda tree: tree["groups"]["ci"]["scenarios"].append("F9"), "no scenario is F9"),
         (lambda tree: tree["groups"]["ci"]["at_most"].update(F9={}), "no scenario is F9"),
         (

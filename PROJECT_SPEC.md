@@ -1580,7 +1580,7 @@ The stand-in gets 13 of 20 [tested]. Tickets 3, 4, 7, 10, 14 and 16 are written 
 | N2 | One way loss: nothing reaches gw-east, but it can still send | not possible | on inet: `tc qdisc add dev eth2 root netem loss 100%` |
 | N3 | Bad line: 20 percent random loss for noc and east | not possible | on inet, eth1 and eth2: `tc qdisc add dev ethX root netem loss 20%` |
 
-Heal for N1 to N3: `tc qdisc del dev ethX root`. `t0` is taken on the host right before the command starts, so every result includes the 30 to 80 ms that `docker exec` needs.
+Heal for N1 to N3: `tc qdisc del dev ethX root`. `t0` is taken on the host right before the command starts, so every result includes the time that `docker exec` needs, 30 to 90 ms.
 
 ### 4.16 Attacks
 
@@ -2206,13 +2206,13 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
    PASS F2: <21> outcome unknown, reroute <1.17> s (limit 3)
    PASS F3: <0> of 240 failed (limit 2), reroute <0.05 to 0.12> s (limit 0.5)
    PASS F4: <10> outcome unknown, reroute <2.2> s (limit 3)
-   PASS F5: <1> outcome unknown (limit 5), reroute <1.23> s (limit 3), path is hub east
+   PASS F5: <1> of 240 failed (limit 5), reroute <1.23> s (limit 3), path is hub east
    PASS F6: 0 of 240 failed
    PASS F7: 0 of 240 failed
    PASS F8: follow-up answered by agent-east over hub east
-   PASS N1: no session lost in 60 s, median request time grows by <20 to 60> ms
+   PASS N1: 0 of 1260 failed, no session lost in 60 s, median request time grows by <15 to 60> ms
    PASS N2: reroute <2.2> s (limit 4)
-   INFO N3: <n> of 240 failed, <n> session losses in 60 s at 20 percent loss
+   INFO N3: <n> of 252 failed, <n> sessions lost in 60 s
    PASS exec.twice: 0 change requests executed twice in all runs
    PASS capture: ABRP and TLS decoded from the capture, 0 malformed
    check-p8: PASS (18/18)
@@ -2535,7 +2535,7 @@ There is no second ABRP implementation to test against. Say so in the README. Th
 
 1. **Load.** `abr noc load` sends requests at fixed times, 20 per second for 12 s, with the A2A SDK client. The fault comes 3 s after the first request. Each request has its own message id.
 2. **`failed`.** Requests that ended with an error, by error name.
-3. **`reroute`.** From `t0` until the answer of the first request that was sent after the last failed one. If nothing failed, the first answer to a request sent after `t0`. Resolution is one request interval, 50 ms.
+3. **`reroute`.** From `t0` until the answer of the first request that was sent after the last failed one. If nothing failed, until the answer of the first one that was sent after the path changed, because a fault needs a moment and until then the old way still answers. Resolution is one request interval, 50 ms.
 4. **`unknown`.** Requests that ended with `OUTCOME_UNKNOWN`. Expected about request rate times task duration when a process is killed. When it is frozen, only requests on connections that were open already can end like that. A new connection never finishes its TLS handshake, so nothing was sent and the request may take another way.
 5. **`twice`.** Message ids that appear more than once in all agents' execution logs together. This is the only proof against double execution, because client and gateways can both be wrong.
 6. **`settled`, `late`.** Unknown outcomes for which asking gave a final answer. Requests that an agent started more than the start limit plus 1 s after they were sent, from the same execution logs.
@@ -2547,6 +2547,7 @@ There is no second ABRP implementation to test against. Say so in the README. Th
 12. **`by`, `asked_again`.** Who answered, and how many requests a gateway sent once more after an unknown outcome.
 13. **`followed`, `moved`.** For tasks with two messages: who answered the second one if the fault came between them, and the tasks that two different agents worked on, from the execution logs.
 14. `twice` and `moved` have the limit 0 in every scenario whose capability is not safe, `late` in all of them.
+15. **`lost`, `slower`.** Sessions that ended between `t0` and the healing, each counted once although both ends write it down. How much longer the median request took after `t0` than before it, only of requests that were answered.
 
 ### 7.7 Fault scenarios
 
@@ -2716,7 +2717,7 @@ jobs:
 | F6 | Drain, then stop the agent | 0 failed | 0 failed (0.5 s tasks). Without drain: 10 unknown | 0 failed | `failed` |
 | F7 | Agent of a safe capability killed, 0.5 s tasks | 0 failed | 0 failed, 10 asked again | not run | `failed`, event `asked_again` |
 | F8 | Path changes between two messages of a task | Second message reaches the same agent | yes | not run | Execution logs |
-| N1 | 10 ms delay per direction | No session lost, request time grows by 20 to 60 ms | not possible | not possible in my sandbox | median request time, `session_down` |
+| N1 | 10 ms delay per direction | No session lost, 0 failed, request time grows by 15 to 60 ms | not possible | not possible in my sandbox | median request time, `session_down` |
 | N2 | Nothing reaches gw-east | reroute 4 s | not possible | not possible in my sandbox, 2.2 s expected | `reroute` |
 | N3 | 20 percent loss | Report only | not possible | not possible in my sandbox | `failed`, `session_down` |
 

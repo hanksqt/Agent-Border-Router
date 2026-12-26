@@ -15,9 +15,10 @@ from contextlib import suppress
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from statistics import median
 from typing import Annotated, Any, Self
 
-from pydantic import AfterValidator, model_validator
+from pydantic import AfterValidator, field_validator, model_validator
 
 from abr import ROOT, LabNotReady, jsonl
 from abr.config import Name, OfferName, Section
@@ -50,8 +51,6 @@ def measure(
     requests = sorted(requests, key=lambda one: one["sent"])
     failed = [one for one in requests if one["error"]]
     errors = Counter(one["error"] for one in failed)
-    last = max([t0, *(one["sent"] for one in failed)])
-    good = next((one for one in requests if one["sent"] > last), None)
 
     routes = [
         one
@@ -60,6 +59,20 @@ def measure(
         and t0 <= one["t"] < healed
     ]
     route = max(routes, key=lambda one: one["t"], default=None)
+
+    # If nothing failed, the old way was good until the new one was there
+    moved = max([t0, *(one["sent"] for one in failed)]) if failed else route and route["t"]
+    good = next((one for one in requests if moved and one["sent"] > moved), None)
+
+    ends = Counter(
+        (one["domain"], one["neighbor"])
+        for one in events
+        if one["ev"] == "session_down" and t0 <= one["t"] < healed
+    )
+    before, after = (
+        [one["seconds"] for one in requests if not one["error"] and (one["sent"] < t0) == early]
+        for early in (True, False)
+    )
 
     begun: dict[str, float] = {}
     followed: Counter[str] = Counter()
@@ -88,6 +101,9 @@ def measure(
         "reroute": round(good["sent"] + good["seconds"] - t0, 4) if good else None,
         "control_reroute": round(route["t"] - t0, 4) if route else None,
         "path": " ".join(name.split(".")[0] for name in route["path"][::-1]) if route else None,
+        # Both ends write down that a session is lost, or only one of them
+        "lost": sum(max(ends[a, b], ends[b, a]) for a, b in {tuple(sorted(pair)) for pair in ends}),
+        "slower": round(median(after) - median(before), 4) if before and after else None,
         "asked_again": sum(one["ev"] == "asked_again" for one in events),
         "followed": dict(followed),
         "twice": sum(count > 1 for count in times.values()),
@@ -127,13 +143,15 @@ def verdict(record: Record) -> tuple[bool, str]:
     if record["problems"]:
         return False, f"does not count: {', '.join(record['problems'])}"
     metrics, at_most, at_least = record["metrics"], record["at_most"], record["at_least"]
+    shown = {*at_most, *at_least, *record["show"]}
     missed = []
     for name, limit in at_most.items():
         value = _value(metrics, name)
         if value is None or value > limit:
             missed.append(f"{name} is {value}, the limit is {limit:g}")
     for name, limit in at_least.items():
-        if (value := _value(metrics, name)) < limit:
+        value = _value(metrics, name)
+        if value is None or value < limit:
             missed.append(f"{name} is {value}, but at least {limit:g} has to be")
     path, wanted = metrics["path"], record["path"]
     if wanted and path is None:
@@ -142,15 +160,24 @@ def verdict(record: Record) -> tuple[bool, str]:
         missed.append(f"the path is {path} and not {wanted}")
 
     said = []
-    if "failed" in at_most:
-        limit = f" (limit {at_most['failed']:g})" if at_most["failed"] else ""
+    if "failed" in shown:
+        limit = f" (limit {at_most['failed']:g})" if at_most.get("failed") else ""
         said.append(f"{metrics['failed']} of {metrics['requests']} failed{limit}")
-    if "unknown" in at_least:
+    if "unknown" in shown:
         said.append(f"{metrics['unknown']} outcome unknown")
     if "reroute" in at_most and metrics["reroute"] is not None:
         said.append(f"reroute {metrics['reroute']:.2f} s (limit {at_most['reroute']:g})")
-    if "asked_again" in at_least:
+    if "asked_again" in shown:
         said.append(f"{metrics['asked_again']} asked again")
+    if "lost" in shown:
+        sessions = {0: "no session", 1: "1 session"}.get(
+            metrics["lost"], f"{metrics['lost']} sessions"
+        )
+        said.append(f"{sessions} lost in {record['healed'] - record['t0']:.0f} s")
+    if "slower" in shown and metrics["slower"] is not None:
+        said.append(f"median request time grows by {metrics['slower'] * 1000:.0f} ms")
+    if "path" in shown:
+        said.append(f"path is {path}")
     if metrics["followed"]:
         said.append(f"follow-up answered by {' and '.join(metrics['followed'])} over {path}")
     return not missed, "; ".join(filter(None, [", ".join(said), *missed]))
@@ -191,6 +218,14 @@ class Scenario(Section):
     drops: tuple[tuple[Name, Name], ...] = ()
     at_most: Limits = {}
     at_least: Limits = {}
+    show: tuple[str, ...] = ()  # metrics without a limit that belong into the line of the result
+
+    @field_validator("show")
+    @classmethod
+    def _metrics(cls, names: tuple[str, ...]) -> tuple[str, ...]:
+        if wrong := set(names) - METRICS.keys():
+            raise ValueError(f"no metric is {', '.join(wrong)}")
+        return names
 
 
 class Group(Section):
@@ -238,6 +273,7 @@ class Runner:
 
     def __init__(self, backend: Backend, runs: Path) -> None:
         self._backend, self._runs = backend, runs
+        backend.stop()  # what runs could be older than the code whose commit is written down
         self._facts = {"commit": _commit(), "machine": _machine()}
 
     def run(self, name: str, scenario: Scenario, lateness: float, number: int) -> Iterator[Record]:
@@ -296,7 +332,9 @@ class Runner:
             "scenario": name,
             "backend": backend.name,
             "number": number,
-            "parameters": one.model_dump(mode="json", exclude={"path", "at_most", "at_least"}),
+            "parameters": one.model_dump(
+                mode="json", exclude={"path", "at_most", "at_least", "show"}
+            ),
             **self._facts,
             "start": start,
             "t0": t0,
@@ -305,6 +343,7 @@ class Runner:
             "path": one.path,
             "at_most": one.at_most,
             "at_least": one.at_least,
+            "show": one.show,
             "lateness": lateness,
             "problems": wrong + problems(t0, healed, requests, events, one.drops, lateness),
         }

@@ -88,12 +88,17 @@ def routes() -> tuple[bool, str]:
     return len(table) == 4, f"gw-noc has exactly the {len(table)} routes of Section 4.5"
 
 
+@cache
+def runner() -> Runner:
+    return Runner(lab(), RUNS)
+
+
 def scenario(name: str) -> Verdict:
     """One run with the limits of Section 8.1, or more if the first ones do not count."""
 
     def check() -> tuple[bool, str]:
         [(_, one, lateness)] = load(FILE, Scenarios).choose([name], None)
-        for record in Runner(lab(), RUNS).run(name, one, lateness, 1):
+        for record in runner().run(name, one, lateness, 1):
             runs.append(record)
         return verdict(record)
 
