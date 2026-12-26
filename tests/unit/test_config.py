@@ -1,6 +1,7 @@
 """The configuration files (Section 4.11): every key, and every way to get one wrong."""
 
 import copy
+import re
 from ipaddress import IPv4Address
 from pathlib import Path
 
@@ -89,7 +90,7 @@ def test_the_defaults(read, folder):
     assert (config.hold_time, config.route_lifetime, config.request_start_limit) == (3, 60, 10)
     assert config.state_dir == Path("/var/lib/abr")
     assert config.admin_socket == Path("/run/abr/admin.sock")
-    assert (config.event_log, config.lab) == (None, None)
+    assert (config.event_log, config.lab, config.dns) == (None, None, None)
     [neighbor] = config.neighbors
     assert neighbor.policy == Policy(Role.CUSTOMER, imports=(), exports=(), prefer=0)
     assert neighbor.max_routes == 1000
@@ -97,6 +98,17 @@ def test_the_defaults(read, folder):
     [capability] = agent.capabilities
     assert capability.name == Capability.parse("netops.example/change.apply")
     assert capability.safe is False
+
+
+def test_a_neighbor_needs_an_address_or_a_dns_server(read):
+    with pytest.raises(ValueError) as error:
+        read(**{"neighbors.0.address": None})
+    assert problems(error) == [
+        "hub.example has no address, and there is no dns.server to ask",
+    ]
+    config = read(**{"neighbors.0.address": None, "dns.server": "203.0.113.22"})
+    assert (config.neighbors[0].address, config.dns.server) == (None, IPv4Address("203.0.113.22"))
+    assert (config.dns.port, config.dns.protocol_key) == (53, 65402)
 
 
 def test_every_key(read, folder):
@@ -108,6 +120,9 @@ def test_every_key(read, folder):
             "hold_time": 9,
             "route_lifetime": 10,
             "request_start_limit": 2.5,
+            "dns.server": "127.5.0.22",
+            "dns.port": 5353,
+            "dns.protocol_key": 65280,
             "state_dir": "state",
             "admin_socket": "admin.sock",
             "event_log": "events.jsonl",
@@ -126,6 +141,8 @@ def test_every_key(read, folder):
     assert (config.hold_time, config.route_lifetime, config.request_start_limit) == (9, 10, 2.5)
     assert (config.state_dir, config.admin_socket) == (Path("state"), Path("admin.sock"))
     assert config.event_log == Path("events.jsonl")
+    assert (config.dns.server, config.dns.port) == (IPv4Address("127.5.0.22"), 5353)
+    assert config.dns.protocol_key == 65280
     assert config.trust.anchors == folder / "anchors.yaml"
     assert config.trust.domains == folder / "domains.yaml"
     assert config.tls.certificate == folder / "cert.pem"
@@ -183,7 +200,6 @@ def test_an_unknown_key(read, path):
         "trust.domains",
         "neighbors.0.domain",
         "neighbors.0.local_role",
-        "neighbors.0.address",
         "agents.0.name",
         "agents.0.url",
         "agents.0.server_name",
@@ -240,6 +256,10 @@ def test_a_missing_file(read, path):
         ("neighbors.0.prefer", -1),
         ("neighbors.0.max_routes", 0),
         ("neighbors.0.address", "hub"),
+        ("dns", {"server": "ns.lab.example"}),
+        ("dns", {"server": "203.0.113.22", "port": 0}),
+        ("dns", {"server": "203.0.113.22", "protocol_key": 4}),
+        ("dns", {"server": "203.0.113.22", "protocol_key": 65535}),
         ("agents.0.url", "http://10.20.0.10:9443/"),
         ("agents.0.url", "https://agent.east.example:9443/"),
         ("agents.0.url", "https://10.20.0.10:99999/"),
@@ -256,7 +276,7 @@ def test_a_wrong_value(read, path, value):
     with pytest.raises(ValueError) as error:
         read(**{path: value})
     [problem] = problems(error)
-    assert problem.startswith(f"{path}: ")
+    assert re.match(rf"{path}(\.\w+)?: ", problem)
 
 
 @pytest.mark.parametrize("entry", ["", "netops", "netops.example/change.", "netops.example/*", "/"])

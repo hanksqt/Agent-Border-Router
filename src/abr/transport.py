@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ssl
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import NamedTuple
 
 import httpx
@@ -18,7 +18,7 @@ class Place(NamedTuple):
 
 
 class ByAddress(httpx.AsyncBaseTransport):
-    """Reaches the host in a URL at the address and port we were told. No DNS and no proxy.
+    """Reaches the host in a URL at the address and port that `find` says, and never by proxy.
 
     httpx keeps connections by address, so each name has connections of its own. Otherwise one that
     was checked for a name would also carry requests for another name at the same address.
@@ -26,7 +26,7 @@ class ByAddress(httpx.AsyncBaseTransport):
 
     def __init__(
         self,
-        find: Callable[[str], Place | None],
+        find: Callable[[str], Awaitable[Place | None]],  # it may raise OSError
         context: ssl.SSLContext,  # for this transport only, httpx sets its ALPN
     ) -> None:
         self.find = find
@@ -35,7 +35,7 @@ class ByAddress(httpx.AsyncBaseTransport):
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         name = request.url.host
-        place = self.find(name)
+        place = await self.find(name)
         if place is None:
             raise httpx.ConnectError(f"no address for {name}")
         if name not in self._pools:

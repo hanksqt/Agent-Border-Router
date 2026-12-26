@@ -104,7 +104,7 @@ def place(name):
 def transport(folder, domain, find=place, ca="ca"):
     """What the gateway of a domain uses to reach others."""
 
-    def found(name):
+    async def found(name):
         there = find(name)
         return there and Place(*there, address(domain))
 

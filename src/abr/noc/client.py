@@ -36,8 +36,11 @@ def to_gateway(file: Path) -> httpx.AsyncClient:
     Raises OSError or ValueError if this file is wrong, or one that it names.
     """
     config = load(file, ClientConfig)
-    there = Place(str(config.address or config.gateway), config.port)
-    find = {config.gateway: there}.get
+    there = {config.gateway: Place(str(config.address or config.gateway), config.port)}
+
+    async def find(host: str) -> Place | None:
+        return there.get(host)
+
     return httpx.AsyncClient(
         transport=ByAddress(find, config.tls.client("http/1.1")),
         base_url=f"https://{config.gateway}:{config.port}",

@@ -128,6 +128,13 @@ class Trust(Section):
     domains: FilePath
 
 
+class Dns(Section):
+    server: IPv4Address
+    port: Port = 53
+    # The SVCB parameter that says which protocol a record is for. DNS-AID calls it bap (3.23)
+    protocol_key: int = Field(default=65402, ge=65280, le=65534)
+
+
 class Neighbor(Section):
     domain: Name
     local_role: Literal["provider", "customer", "peer"]  # what we are to them
@@ -135,7 +142,7 @@ class Neighbor(Section):
     exports: List = Field(default=(), alias="export")
     prefer: int = Field(default=0, ge=0, le=99)
     max_routes: int = Field(default=1000, ge=1)
-    address: IPv4Address
+    address: IPv4Address | None = None  # instead of asking DNS
 
     @property
     def policy(self) -> Policy:
@@ -181,6 +188,7 @@ class GatewayConfig(Section):
     tls: Tls
     domain_key: FilePath
     trust: Trust
+    dns: Dns | None = None
     hold_time: int = Field(default=3, ge=3, le=65535)
     route_lifetime: int = Field(default=60, ge=10, le=3600)
     neighbors: tuple[Neighbor, ...] = ()
@@ -196,6 +204,9 @@ class GatewayConfig(Section):
         domains = [neighbor.domain for neighbor in self.neighbors]
         if self.domain in domains:
             raise ValueError(f"{self.domain} cannot be its own neighbor")
+        lost = [neighbor.domain for neighbor in self.neighbors if not neighbor.address]
+        if lost and not self.dns:
+            raise ValueError(f"{lost[0]} has no address, and there is no dns.server to ask")
         _only_once("two neighbors are", domains)
         hosts = [f"gw.{domain}" for domain in domains]
         _only_once("two hosts are", [*hosts, *(agent.server_name for agent in self.agents)])

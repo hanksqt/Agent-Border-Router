@@ -130,7 +130,11 @@ class Stage:
             place = sock.getsockname()
             serving = asyncio.create_task(listener.serve([sock]))
             tls = context(client_context, self.certificates, f"{who}.{self.domain}", "http/1.1", ca)
-            transport = ByAddress(lambda name: Place(*place), tls)
+
+            async def find(name):
+                return Place(*place)
+
+            transport = ByAddress(find, tls)
             url = f"https://gw.{self.domain}"
             async with httpx.AsyncClient(transport=transport, base_url=url) as client:
                 client.listener, client.place = listener, place

@@ -186,7 +186,11 @@ class Lab:
     def client(self, who="noc-ops", domain=NOC):
         """HTTPS to the LAN side of a gateway."""
         tls = context(client_context, self.certificates, f"{who}.{domain}", "http/1.1")
-        there = ByAddress(lambda name: Place(lan(domain), 8443, host(domain)), tls)
+
+        async def find(name):
+            return Place(lan(domain), 8443, host(domain))
+
+        there = ByAddress(find, tls)
         return httpx.AsyncClient(
             transport=there,
             base_url=f"https://gw.{domain}:8443",

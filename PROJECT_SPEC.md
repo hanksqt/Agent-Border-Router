@@ -720,6 +720,7 @@ Leaving ESTABLISHED always does three things, in this order: drop everything thi
 | Hold time | 3 s offered | The lower offer wins, never below 3 s |
 | Keepalive | hold time / 3 | Since the last message sent |
 | Send hold time | 2 x hold time | A write that makes no progress (RFC 9687) |
+| DNS lookup | 2 s | The question goes out again after 0.5 s, because packets get lost |
 | Dial backoff | 0.2 s, doubling up to 5 s | Times a random factor of 0.75 to 1. Back to 0.2 s after a session that lasted 10 s |
 | Route lifetime | 60 s | Set by the origin |
 | Route refresh | lifetime / 3 | The origin signs a new Issued time |
@@ -930,10 +931,12 @@ gw.east.example. 60 IN SVCB 1 . alpn="abrp/1"   port=61179 ipv4hint=203.0.113.6 
 gw.east.example. 60 IN SVCB 2 . alpn="http/1.1" port=8443  ipv4hint=203.0.113.6 key65402="a2a" key65409="agent-card.json"
 ```
 
-1. The record with `key65402="abrp"` gives address and port of the session, the one with `"a2a"` those of the WAN listener.
-2. Key 65402 is the DNS-AID library's `bap` parameter. The DAWN draft calls it `proto` and has no number for it yet. Key 65409 is `well-known`. Both lie in the private range, so make them configurable.
-3. Look the records up before every dial. If the lookup fails, use the last known answer. TTL is 60 s.
-4. A configured address (`address:`) replaces the lookup.
+1. The record with `key65402="abrp"` gives address and port of the session, the one with `"a2a"` those of the WAN listener. Both are needed. Of several records for the same protocol the one with the lowest priority counts.
+2. A record is ignored if its `alpn` does not contain `abrp/1` or `http/1.1`, if port or `ipv4hint` is missing, or if it lists a `mandatory` parameter that is not one of these (RFC 9460, Section 8).
+3. Key 65402 is the DNS-AID library's `bap` parameter. The DAWN draft calls it `proto` and has no number for it yet. It lies in the private range, so the number is configurable. Key 65409 is `well-known`. It is there for DNS-AID clients, a gateway does not read it.
+4. Look the records up before every dial, and again for the requests when the TTL has passed, after 60 s at the latest. The gateway that is dialed needs that too: it never dials, but it sends requests to the other side.
+5. If a lookup fails, use the last known answer. A request never waits for DNS, except the first one if nothing is known yet.
+6. A configured address (`address:`) replaces the lookup.
 
 ### 3.24 Security considerations
 
@@ -1390,7 +1393,7 @@ One YAML file, `/etc/abr/gateway.yaml`, checked with pydantic. Unknown keys are 
 | `domain_key` | required | Private signing key |
 | `trust.anchors`, `trust.domains` | required | YAML files: name to a list of one or two public keys |
 | `dns.server`, `dns.port` | none, 53 | Needed unless every neighbor has an address |
-| `dns.protocol_key`, `dns.card_key` | 65402, 65409 | SVCB parameter numbers |
+| `dns.protocol_key` | 65402 | Number of the SVCB parameter that names the protocol (3.23) |
 | `hold_time` | 3 | Offered hold time |
 | `route_lifetime` | 60 | For own routes |
 | `neighbors[].domain` | required | |
@@ -1451,7 +1454,8 @@ Every gateway writes one JSON object per line. All have `t` (seconds since 1970,
 | `ev` | More fields | When |
 |---|---|---|
 | `started` | `boot_id` | Listeners are up |
-| `discovered`, `discovery_failed` | `neighbor`, `address`, `port`, `ttl` or `error` | DNS lookup |
+| `discovered` | `neighbor`, `address`, `port`, `data`, `ttl` | DNS gave another answer than before. `data` is address and port of its WAN listener |
+| `discovery_failed` | `neighbor`, `error` | A DNS lookup failed |
 | `dial_failed`, `refused` | `neighbor` or `who`, `error` | Before a session exists |
 | `session_up` | `neighbor`, `hold`, `ms` | T10 |
 | `session_down` | `neighbor`, `why` | Any way out of ESTABLISHED |
@@ -1690,7 +1694,7 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.agent.server` | `LabAgent(config)` with `run()` and `stop()`: the lab agent on the A2A SDK. Writes every message id it handled to a file, and keeps its tasks in another one | 6 |
 | `abr.noc.client` | `NocClient(http, clock, sleep)` with `connect(capability)`, `send(capability, text, context)` and `ask(capability, context)`, and `to_gateway(file)`, the name mapping transport of 4.10 | 6 |
 | `abr.noc.load` | Load generator with fixed send times (Section 7.6) | 7 |
-| `abr.discovery` | `find(domain) -> Endpoints(session, data, ttl)` | 7 |
+| `abr.discovery` | `Discovery(neighbors, dns, source, events)` with `find(domain) -> Endpoints(session, data, ttl)` before every dial, `data(domain)` for requests, and `watch(domain)`, which asks again when an answer gets old | 7 |
 | `abr.lab.gen` | Reads `lab/lab.yaml`, writes everything under `run/` | 7 |
 | `abr.lab.backend` | The interface both labs implement: `up`, `down`, `start(role)`, `fault(id)`, `heal`, `admin(domain, ...)`, `collect(run_dir)`. `LocalBackend` | 7 |
 | `abr.lab.clab` | `ClabBackend` | 8 |

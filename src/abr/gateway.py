@@ -26,6 +26,7 @@ from abr.dataplane.exchange import Wire
 from abr.dataplane.forward import Forwarder
 from abr.dataplane.listeners import Listener, lan_app, wan_app
 from abr.dataplane.owners import Owners
+from abr.discovery import Discovery
 from abr.events import EventLog
 from abr.health import AgentMonitor
 from abr.names import Capability
@@ -61,7 +62,9 @@ class Gateway:
 
         self.events = EventLog(config.domain, log)
         self.core = RoutingCore(core_config, keys, time, self.events)
-        self._transport = ByAddress(_places(config).get, http_client)
+        self._agents = {agent.server_name: Place(*agent.place) for agent in config.agents}
+        self._discovery = Discovery(config.neighbors, config.dns, str(wan.address), self.events)
+        self._transport = ByAddress(self._place, http_client)
         self._wire = Wire(self._transport, time.time)
         self._boot_id = os.urandom(8)
         self.sessions = SessionManager(
@@ -109,6 +112,8 @@ class Gateway:
         ]
         jobs = [self._wait(), self._tick(), self.sessions.run()]
         jobs += [monitor.run() for monitor in self._monitors]
+        asking = [neighbor for neighbor in self.config.neighbors if not neighbor.address]
+        jobs += [self._discovery.watch(neighbor.domain) for neighbor in asking]
         working = [asyncio.create_task(job) for job in jobs]
         with self._opened:
             try:
@@ -195,8 +200,14 @@ class Gateway:
             await asyncio.sleep(SWEEP)
 
     async def _find(self, domain: str) -> tuple[str, int]:
-        [address] = [str(n.address) for n in self.config.neighbors if n.domain == domain]
-        return address, configs.SESSION_PORT
+        return (await self._discovery.find(domain)).session
+
+    async def _place(self, host: str) -> Place:
+        """Where a host is that we send requests to: one of our agents, or a neighbor's gateway."""
+        if host in self._agents:
+            return self._agents[host]
+        address, port = await self._discovery.data(host.removeprefix("gw."))
+        return Place(address, port, str(self.config.wan.address))
 
     def _neighbor(self, neighbor: configs.Neighbor) -> SessionConfig:
         return SessionConfig(
@@ -274,13 +285,3 @@ def _grants(config: GatewayConfig) -> dict[Capability, bytes]:
         for agent in config.agents
         for offer in agent.capabilities
     }
-
-
-def _places(config: GatewayConfig) -> dict[str, Place]:
-    """Where every host is that we send requests to. Only the configuration says so."""
-    wan = str(config.wan.address)
-    places = {
-        f"gw.{neighbor.domain}": Place(str(neighbor.address), configs.DATA_PORT, wan)
-        for neighbor in config.neighbors
-    }
-    return places | {agent.server_name: Place(*agent.place) for agent in config.agents}
