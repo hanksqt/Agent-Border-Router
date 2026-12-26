@@ -736,6 +736,7 @@ Leaving ESTABLISHED always does three things, in this order: drop everything thi
 | Request body | 1 MiB | HTTP 413 above that |
 | Answer body | 10 MiB | More than that ends as `OUTCOME_UNKNOWN`. Streams have no limit |
 | Remembered tasks and contexts | 10,000 per gateway | In a file that is read again at the start. Oldest go first |
+| Task and context ids | 256 characters | A longer one in a request gets -32602, in an answer it is not remembered |
 
 ### 3.13 Checks on a received route
 
@@ -905,7 +906,7 @@ The same steps work when the client's connection to its own gateway broke. For t
 5. If no route to the origin is left after the waits of Section 3.20, the answer is `TASK_OWNER_UNREACHABLE`.
 6. At the first and at the origin gateway, a task id that is unknown or belongs to another client or domain gets A2A's own error -32001 (task not found) with the reason `TASK_NOT_FOUND`. The two cases look the same on purpose.
 7. An unknown context id is allowed in a new message, because A2A lets clients choose one. A known one that belongs to somebody else gets -32001.
-8. `ListTasks` goes to the current best route, or to the owner of the given context id. The first and the origin gateway remove every task whose id and context both do not belong to the caller, lower `totalSize` accordingly, and remember the ids of the rest.
+8. `ListTasks` goes to the current best route, or to the owner of the given context id. The first and the origin gateway remove every task whose id and context both do not belong to the caller, lower `totalSize` accordingly, and remember the ids of the rest. Once the memory has had to drop its oldest ids, `ListTasks` with an unknown context id gets -32001 as well, because an empty list would say that nothing was done.
 9. This memory is a file with one line per entry, so it survives a restart of the gateway [tested]. If the entry for a context id cannot be written before sending, the gateway answers -32603 and does not send the request. Otherwise an empty list could later mean "done, but forgotten". If an id learned from an answer cannot be written, the gateway logs `owner_file_failed` and still passes the answer on.
 
 ### 3.22 Agent cards
@@ -1663,7 +1664,7 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.core.checks` | `judge(route, neighbor, context) -> (Reason, domain) or None`, `Context(config, keys, now)`, `CoreConfig`, `Policy` (one neighbor's role, lists and `prefer`), `Mode`, `allows(entries, capability) -> bool` | 5 |
 | `abr.core.rib` | `RoutingCore(config, keys, clock, events)`, see below | 5 |
 | `abr.dataplane.forward` | `Forwarder.handle(request, side) -> response`, side is `lan` or `wan` | 6 |
-| `abr.dataplane.owners` | `Owners(file)`, `remember(kind, id, who, origin, name)`, `find(kind, id)`, `forget(kind, id)` | 6 |
+| `abr.dataplane.owners` | `Owners(file, size)`, `remember(kind, id, who, origin, name) -> entry`, `find(kind, id, who, capability) -> entry or None`, `foreign(kind, id, who) -> bool`, `forget(kind, id, entry)`, `forgetful` | 6 |
 | `abr.dataplane.cards` | `raw_card(best)`, `client_card(raw, capability, base_url) -> bytes` | 6 |
 | `abr.dataplane.errors` | The table of 3.20 as constants, `jsonrpc_error(id, code, **metadata)` | 6 |
 | `abr.dataplane.listeners` | WAN and LAN ASGI apps, the uvicorn protocol class that exposes the client certificate | 6 |

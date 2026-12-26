@@ -17,6 +17,7 @@ from abr.dataplane.errors import Code, Failed
 
 _MESSAGES = ("SendMessage", "SendStreamingMessage")
 _ABOUT_A_TASK = ("GetTask", "CancelTask", "SubscribeToTask")
+_MAX_ID = 256  # characters. The gateway remembers thousands of them
 _LINE_END = re.compile(rb"\r\n|\r|\n")
 
 type _Fields = dict[str, Any]
@@ -58,9 +59,9 @@ def read_call(fields: _Fields) -> Call:
     if params is None:
         raise Failed(Code.INVALID_PARAMS, "params is missing")
     if method == "ListTasks":
-        return Call(method, context=_get(params, "contextId", str))
+        return Call(method, context=_id(params, "contextId"))
     if method in _ABOUT_A_TASK:
-        if task := _get(params, "id", str):
+        if task := _id(params, "id"):
             return Call(method, task)
         raise Failed(Code.INVALID_PARAMS, "id is missing")
     message = _get(params, "message", dict)
@@ -69,10 +70,9 @@ def read_call(fields: _Fields) -> Call:
     if _get(_get(params, "configuration", dict) or {}, "taskPushNotificationConfig", dict):
         raise Failed(Code.PUSH_NOTIFICATION_NOT_SUPPORTED)
     references = _get(message, "referenceTaskIds", list) or []
-    if not all(isinstance(task, str) for task in references):
-        raise Failed(Code.INVALID_PARAMS, "referenceTaskIds holds something else than texts")
-    task, context = _get(message, "taskId", str), _get(message, "contextId", str)
-    return Call(method, task, context, tuple(references))
+    if not all(isinstance(task, str) and len(task) <= _MAX_ID for task in references):
+        raise Failed(Code.INVALID_PARAMS, "referenceTaskIds holds something that is no id")
+    return Call(method, _id(message, "taskId"), _id(message, "contextId"), tuple(references))
 
 
 def read_answer(body: bytes) -> _Fields:
@@ -106,7 +106,18 @@ def ids(result: Any) -> list[tuple[str, str]]:
         if isinstance(result.get(part), dict):
             name, about = "id" if part == "task" else "taskId", result[part]
     found = (("task", about.get(name)), ("context", about.get("contextId")))
-    return [(kind, value) for kind, value in found if value and isinstance(value, str)]
+    return [
+        (kind, value)
+        for kind, value in found
+        if isinstance(value, str) and 0 < len(value) <= _MAX_ID
+    ]
+
+
+def _id(fields: _Fields, name: str) -> str | None:
+    value = _get(fields, name, str)
+    if value is not None and len(value) > _MAX_ID:
+        raise Failed(Code.INVALID_PARAMS, f"{name} is longer than {_MAX_ID} characters")
+    return value
 
 
 def _get[T](fields: _Fields, name: str, kind: type[T]) -> T | None:

@@ -33,6 +33,12 @@ def test_where_a_question_about_a_task_keeps_its_id(method):
     )
 
 
+def test_an_id_has_at_most_256_characters():
+    longest = "x" * 256
+    assert call("GetTask", {"id": longest}).task == longest
+    assert ids({"id": longest, "contextId": longest + "x"}) == [("task", longest)]
+
+
 def test_where_a_list_keeps_its_context():
     assert call("ListTasks", {"contextId": "c-1"}) == Call("ListTasks", context="c-1")
     assert call("ListTasks", {}) == Call("ListTasks")
@@ -117,6 +123,11 @@ def test_what_is_not_a_request_of_json_rpc(body):
         ("SendMessage", {"message": {"referenceTaskIds": "t-1"}}),
         ("SendMessage", {"message": {"referenceTaskIds": [1]}}),
         ("SendMessage", {"message": {}, "configuration": []}),
+        ("GetTask", {"id": "x" * 257}),
+        ("ListTasks", {"contextId": "x" * 257}),
+        ("SendMessage", {"message": {"taskId": "x" * 257}}),
+        ("SendMessage", {"message": {"contextId": "x" * 257}}),
+        ("SendMessage", {"message": {"referenceTaskIds": ["t-1", "x" * 257]}}),
     ],
 )
 def test_ids_that_cannot_be_read_are_refused(method, params):
