@@ -51,9 +51,10 @@ def test_a_client_can_use_one_context_for_several_capabilities(file):
     owners.remember("context", "c-1", OPS, "east.example", CHANGE)
     owners.remember("context", "c-1", OPS, "west.example", DIAG)
     owners.remember("context", "c-1", OPS, "noc.example", APPLY)
-    assert origin(owners, DIAG) == "west.example"
-    assert origin(owners, CHANGE) == "east.example"
-    assert origin(owners, APPLY) == "noc.example"  # the longest name wins, as for routes
+    for memory in (owners, Owners(file), Owners(file)):  # each start writes the file again
+        assert origin(memory, DIAG) == "west.example"
+        assert origin(memory, CHANGE) == "east.example"
+        assert origin(memory, APPLY) == "noc.example"  # the longest name wins, as for routes
 
 
 def test_nobody_sees_or_takes_the_id_of_somebody_else(file):
@@ -190,7 +191,7 @@ def test_the_file_does_not_grow_without_end(file):
     for n in range(500):
         owners.remember("context", f"c-{n % 5}", OPS, "east.example", CHANGE)
         longest = max(longest, len(file.read_bytes().splitlines()))
-    assert longest < 50
+    assert 15 < longest < 20  # 6 entries, and 10 more lines before it is written again
     owners = Owners(file)
     assert origin(owners, DIAG, "t-1", kind="task") == "east.example"
     assert all(origin(owners, CHANGE, f"c-{n}") for n in range(5))

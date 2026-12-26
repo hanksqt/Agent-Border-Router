@@ -898,7 +898,7 @@ These codes lie outside the ranges reserved by JSON-RPC (-32768 to -32000) and u
 4. The list is empty. Ask again after 5 s, because an agent that was frozen may still have the request in a buffer. A second empty list means it was never done, and sending it again is safe.
 5. `TASK_OWNER_UNREACHABLE` means still unknown. Ask later, or tell a person.
 
-**What this needs from agents.** Step 4 trusts the memory of the agent. An agent that offers something that is not safe MUST know a task before it starts to work on it, and MUST still know it after a crash. Otherwise it answers with an empty list after a restart, although it may have done the work, and the client does it again. The lab agent keeps its tasks in a file. After a crash it lists those it was working on as failed, and then a person has to look.
+**What this needs from agents.** Step 4 trusts the memory of the agent. An agent that offers something that is not safe MUST know a task before it starts to work on it, and MUST still know it after a crash. Otherwise it answers with an empty list after a restart, although it may have done the work, and the client does it again. An agent that drops old tasks MUST answer an unknown context id with an error from then on, for the same reason as a gateway (Section 3.21, rule 8). The lab agent keeps its newest 10,000 tasks in a file. After a crash it lists those it was working on as failed, and then a person has to look.
 
 The same steps work when the client's connection to its own gateway broke. For that case the client should send `ABRP-Start-By` itself, because a frozen first gateway has not set one yet.
 

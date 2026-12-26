@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,14 +55,14 @@ class Owners:
             return None
         entry = Owner(who, origin, name)
         self._keep(kind, id, entry)
-        self._append([_line(kind, id, entry)])
+        self._append(_line(kind, id, entry))
         return entry
 
     def forget(self, kind: str, id: str, entry: Owner) -> None:
         """Remove this very entry. If another request has used the id since, there is a new one."""
         if self._known.get((kind, id), {}).get(entry.name) is entry:
             self._remove(kind, id, entry.name)
-            self._append([{"kind": kind, "id": id, "name": str(entry.name), "gone": True}])
+            self._append({"kind": kind, "id": id, "name": str(entry.name), "gone": True})
 
     def _keep(self, kind: str, id: str, entry: Owner) -> None:
         entries = self._known.pop((kind, id), {})
@@ -89,21 +88,20 @@ class Owners:
             else:
                 self._keep(entry["kind"], entry["id"], Owner(entry["who"], entry["origin"], name))
 
-    def _append(self, entries: Iterable[dict[str, object]]) -> None:
+    def _append(self, entry: dict[str, object]) -> None:
         # Nobody relies on a line that broke off: the request is not sent
-        self._lines += jsonl.write(self._path, entries)
-        if self._lines > self._enough:
+        jsonl.write(self._path, [entry])
+        self._added += 1
+        if self._added > self._size:
             self._write_again()
 
     def _write_again(self) -> None:
-        """Only what is still true. A reader finds the old file or the new one, never a half."""
+        """Only what is still true."""
         entries: list[dict[str, object]] = [{"forgetful": True}] if self.forgetful else []
         for (kind, id), names in self._known.items():
             entries += [_line(kind, id, entry) for entry in names.values()]
-        new = self._path.with_suffix(".new")
-        self._lines = jsonl.write(new, entries, "wb")
-        new.replace(self._path)
-        self._enough = 2 * self._lines + self._size
+        jsonl.replace(self._path, entries)
+        self._added = 0  # lines since then
 
 
 def _line(kind: str, id: str, entry: Owner) -> dict[str, object]:

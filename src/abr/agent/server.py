@@ -7,6 +7,7 @@ import re
 import socket
 import time
 from pathlib import Path
+from typing import Any
 
 from a2a.helpers import new_task_from_user_message, new_text_message, new_text_part
 from a2a.server.agent_execution import AgentExecutor, RequestContext
@@ -20,9 +21,12 @@ from a2a.types import (
     AgentCard,
     AgentInterface,
     AgentSkill,
+    ListTasksRequest,
+    ListTasksResponse,
     Task,
     TaskState,
 )
+from a2a.utils.errors import TaskNotFoundError
 from google.protobuf import json_format  # type: ignore[import-untyped]
 from starlette.applications import Starlette
 from starlette.responses import Response
@@ -33,6 +37,7 @@ from abr.config import AgentConfig
 from abr.dataplane.listeners import Listener
 
 WORK = 0.02  # seconds, if the text does not say something like work=0.5
+KEPT = 10_000  # tasks
 
 
 class LabAgent:
@@ -57,28 +62,42 @@ class LabAgent:
 
 
 class _Tasks(InMemoryTaskStore):
-    """Keeps every task in a file too.
+    """Keeps the newest tasks in a file too.
 
     A client takes an empty list of tasks as "never done" (Section 3.20). So a task has to be known
-    before its work begins, and still after a crash.
+    before its work begins, and still after a crash. Once an old one had to go, there is an error
+    in place of an empty list.
     """
 
-    # shortcut: never forgets a task, a real agent needs a store with a limit
+    # shortcut: the file gets shorter only at a start, do it on the way if an agent runs for weeks
 
     def __init__(self, file: Path) -> None:
         super().__init__()
         self._file = file
+        self._ids: dict[str, None] = {}  # the oldest come first
+        self._forgetful = False
 
     async def load(self) -> None:
         """What an earlier process has left. Nobody works on its open tasks any more."""
         jsonl.write(self._file, [])
-        for fields in jsonl.read(self._file):
-            task = json_format.ParseDict(fields, Task())
+        last: dict[str, Any] = {}  # there is a line for every change of a task
+        for line in jsonl.read(self._file):
+            if "forgetful" in line:
+                self._forgetful = True
+            else:
+                last[line["id"]] = line
+        self._forgetful |= len(last) > KEPT
+        lines = list(last.values())[-KEPT:]
+        for line in lines:
+            task = json_format.ParseDict(line, Task())
             if task.status.state in (TaskState.TASK_STATE_SUBMITTED, TaskState.TASK_STATE_WORKING):
                 task.status.state = TaskState.TASK_STATE_FAILED
                 why = new_text_message("The agent stopped before this was done")
                 task.status.message.CopyFrom(why)
             await super().save(task, ServerCallContext())
+            self._ids[task.id] = None
+        first = [{"forgetful": True}] if self._forgetful else []
+        jsonl.replace(self._file, first + lines)
 
     def note(self, task: Task) -> None:
         jsonl.write(self._file, [json_format.MessageToDict(task)])
@@ -86,6 +105,19 @@ class _Tasks(InMemoryTaskStore):
     async def save(self, task: Task, context: ServerCallContext) -> None:
         self.note(task)
         await super().save(task, context)
+        self._ids[task.id] = None
+        if len(self._ids) > KEPT:
+            oldest = next(iter(self._ids))
+            del self._ids[oldest]
+            await self.delete(oldest, context)
+            self._forgetful = True
+
+    async def list(self, params: ListTasksRequest, context: ServerCallContext) -> ListTasksResponse:
+        if self._forgetful and params.context_id:
+            asked = ListTasksRequest(context_id=params.context_id)
+            if not (await super().list(asked, context)).total_size:
+                raise TaskNotFoundError("There is none, or it was so old that it had to go")
+        return await super().list(params, context)
 
 
 class _Work(AgentExecutor):

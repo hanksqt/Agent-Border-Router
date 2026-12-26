@@ -112,6 +112,7 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D99 | The kit gets the newest wheels from before December 26, 2026 (UTC) | Its own `uv.lock` | The lock file has gRPC 1.78.0, which has no wheel for Python 3.15 and would be compiled for minutes, on every CI run |
 | D100 | A gateway reads A2A's fields under their JSON names and under their proto names | Refuse `context_id`, as it did until Phase 12 | A2A 1.0.1 wants camelCase, but its SDK reads both names and its conformance kit sends `context_id`. Both at once are still refused, because then nobody knows which one the agent takes |
 | D101 | `plain_lan` needs a restart | Change it at any time, as Section 4.16 had it | It decides how a listener is opened. A switch that only the conformance kit needs should not make that harder |
+| D104 | The lab agent keeps its newest 10,000 tasks. Once it had to drop one, an unknown context id gets an error | Keep every task, as it did until Phase 12 | After 230 runs agent-east had 32,343 tasks in a file with 163,125 lines and needed 17 s to start. The lab waits 15 s, so the next group of scenarios stopped after its first run |
 
 ## Measured in Phase 8
 

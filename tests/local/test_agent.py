@@ -21,6 +21,7 @@ from sessions import EAST, WEST, address, until
 from stage import message, rpc
 
 from abr import jsonl
+from abr.agent import server
 from abr.agent.server import LabAgent
 from abr.config import AgentConfig, Tls
 from abr.dataplane.exchange import Wire
@@ -180,13 +181,58 @@ async def in_context(gateway, context):
 
 async def test_what_it_did_is_still_known_after_a_restart(config, gateway, after):
     answer = await gateway.post(URL, content=rpc("SendMessage", message(contextId="mine")))
-    done, kept = answer.json()["result"]["task"], config.tasks.read_bytes()
+    done, kept = answer.json()["result"]["task"], list(jsonl.read(config.tasks))
     async with after() as client:
         response = await client.post(URL, content=rpc("GetTask", {"id": done["id"]}))
         assert response.json()["result"] == done
         assert await in_context(client, "mine") == [("TASK_STATE_COMPLETED", None)]
     assert len(executions(config)) == 1
-    assert config.tasks.read_bytes() == kept
+    assert list(jsonl.read(config.tasks)) == kept[-1:]
+
+
+async def test_a_start_keeps_one_line_for_each_task(config, gateway, after):
+    """Or it takes longer with every task there ever was."""
+    for context in "one", "two":
+        await gateway.post(URL, content=rpc("SendMessage", message(contextId=context)))
+    assert len(list(jsonl.read(config.tasks))) > 2
+    async with after():
+        kept = [(line["contextId"], line["status"]["state"]) for line in jsonl.read(config.tasks)]
+    assert kept == [("one", "TASK_STATE_COMPLETED"), ("two", "TASK_STATE_COMPLETED")]
+
+
+async def test_the_oldest_tasks_go_and_then_an_empty_list_would_be_a_lie(
+    config, gateway, after, monkeypatch
+):
+    """It would say that nothing was done."""
+    monkeypatch.setattr(server, "KEPT", 2)
+    for context in "one", "two":
+        await gateway.post(URL, content=rpc("SendMessage", message(contextId=context)))
+    async with after() as client:
+        for one in gateway, client:
+            assert await in_context(one, "never") == []  # so far nothing had to go
+    await gateway.post(URL, content=rpc("SendMessage", message(contextId="three")))
+
+    async def look(client):
+        for context in "two", "three":
+            assert await in_context(client, context) == [("TASK_STATE_COMPLETED", None)]
+        for context in "one", "never":
+            answer = await client.post(URL, content=rpc("ListTasks", {"contextId": context}))
+            assert answer.json()["error"]["code"] == -32001
+        canceled = {"status": "TASK_STATE_CANCELED"}  # none of those that it knows
+        for filters, count in ({}, 2), (canceled, 0), ({"contextId": "two", **canceled}, 0):
+            answer = await client.post(URL, content=rpc("ListTasks", filters))
+            assert answer.json()["result"]["totalSize"] == count
+
+    await look(gateway)
+    for _ in range(2):  # the first restart finds three tasks in the file, the second one two
+        async with after() as client:
+            await look(client)
+    async with after() as client:
+        for context in "four", "five":
+            await client.post(URL, content=rpc("SendMessage", message(contextId=context)))
+        answer = await client.post(URL, content=rpc("ListTasks", {}))
+        kept = {task["contextId"] for task in answer.json()["result"]["tasks"]}
+        assert kept == {"four", "five"}
 
 
 INTERRUPTED = ("TASK_STATE_FAILED", [{"text": "The agent stopped before this was done"}])
