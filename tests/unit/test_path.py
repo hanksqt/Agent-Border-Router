@@ -4,14 +4,15 @@ from dataclasses import replace
 from itertools import product
 
 import pytest
-from vectors import AT_HUB, AT_NOC, DATA, GRANT, KEYS, NAMESPACE, ORIGIN, PRIVATE
+from vectors import AT_HUB, AT_NOC, DATA, GRANT, KEYS, NAMESPACE, OCTETS, ORIGIN, PRIVATE
 
 from abr.core.reasons import Reason
 from abr.crypto import grant
 from abr.crypto.keys import KeyStore, public_bytes
 from abr.crypto.path import base, check, digests, extend, is_valley_free
 from abr.names import Capability
-from abr.wire.messages import Direction, Hop, Route
+from abr.wire.codec import UnusableRoute, WireError, decode
+from abr.wire.messages import Direction, Hop, Route, Update
 
 EAST, HUB, NOC, ROGUE = "east.example", "hub.example", "noc.example", "rogue.example"
 NOW = 1_800_000_000
@@ -114,6 +115,23 @@ def test_every_variation_of_the_vector_is_judged_as_the_table_says(change, me, v
 def test_nothing_in_a_signed_route_can_be_changed(lie):
     assert check(AT_NOC, NOC, KEYS) is None
     assert check(lie(AT_NOC), NOC, KEYS) is not None
+
+
+def test_no_flipped_bit_on_the_wire_gets_another_route_accepted():
+    whole = OCTETS["update_hops_1_2"]
+    accepted = []
+    for bit in range(len(whole) * 8):
+        octets = bytearray(whole)
+        octets[bit // 8] ^= 1 << bit % 8
+        try:
+            read = decode(bytes(octets))
+        except WireError, UnusableRoute:
+            continue
+        if isinstance(read, Update) and read.route and judge(read.route, NOC) is None:
+            accepted.append(read.route)
+    # Only bits that mean nothing: 16 reserved ones in the header, 3 times 7 unknown flags
+    # and the critical flag of 3 attributes that we know anyway
+    assert accepted == [AT_NOC] * (16 + 3 * 8)
 
 
 def test_a_missing_key_comes_before_a_wrong_key_id_and_that_before_a_bad_signature():
