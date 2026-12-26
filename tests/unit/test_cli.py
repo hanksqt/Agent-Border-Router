@@ -441,7 +441,7 @@ def test_the_socket_can_be_named_on_the_command_line(abr, gateway, monkeypatch):
     place = gateway.server_address
     monkeypatch.setenv("ABR_ADMIN_SOCKET", "/nowhere")
     gateway.answer = 200, {"capabilities": []}
-    assert abr("reload", "--socket", place).output == "nothing changed\n"
+    assert abr("reload", "--socket", place).output == "reloaded, the best routes are the same\n"
 
 
 def test_without_a_name_it_is_the_socket_of_the_configuration():

@@ -262,7 +262,7 @@ async def test_a_new_list_and_a_new_preference(running):
     assert await running.abr(NOC, "reload") == (0, f"changed: {APPLY}\n", "")
     assert running.path(NOC) == [HUB, EAST]
     assert running.events(NOC, "reloaded")[0]["capabilities"] == [APPLY]
-    assert await running.abr(NOC, "reload") == (0, "nothing changed\n", "")
+    assert await running.abr(NOC, "reload") == (0, "reloaded, the best routes are the same\n", "")
     running.change(NOC, neighbors=with_import(running, EAST, ["*"], prefer=9))
     await post(running, NOC, "/reload")
     assert running.path(NOC) == [EAST]

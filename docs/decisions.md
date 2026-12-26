@@ -78,3 +78,4 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D65 | The request time in N1 has to grow by at least 15 ms | 20 ms, as Section 8.1 had it | 10 ms per direction make a round trip 20 ms longer, so 20 is what comes out: 19.8 in the first run. The lower limit only has to show that the delay was there |
 | D66 | A scenario command starts all roles new before its first run | Use the roles that are running | They could be older than the code whose commit the record names |
 | D67 | `make capture` ends every session of gw-noc and lets it begin anew | Only record, or restart gw-noc | TLS 1.3 cannot be decrypted without the handshake, so a file without a new session has no ABRP in it. A restart would also break the requests that are under way |
+| D68 | The load generator starts each request when it is due | Start a task for every request at the beginning, and let it wait | 1260 tasks need 18 ms to start, so the first request of N1 left 18 ms late, and 20 is the limit |

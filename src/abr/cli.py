@@ -220,7 +220,8 @@ def reload(socket: Socket = ADMIN_SOCKET) -> None:
     """Read lists, preferences, trust files, grants and the signing key again."""
     with _one_line_errors():
         names = ask(socket, "POST", "/reload")["capabilities"]
-        typer.echo("\n".join(f"changed: {name}" for name in names) or "nothing changed")
+        same = "reloaded, the best routes are the same"
+        typer.echo("\n".join(f"changed: {name}" for name in names) or same)
 
 
 def _show_candidate(one: dict[str, Any]) -> None:

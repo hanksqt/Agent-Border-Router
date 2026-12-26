@@ -1,0 +1,158 @@
+# Runbook
+
+How to run the lab, look inside it, break it, and do the usual work on a gateway while requests keep coming.
+
+The commands are for the lab in containers. Every gateway and agent runs as a process inside the container of its node, and the `abr` command is there too. To save typing:
+
+```
+abr_on() { node=$1; shift; docker exec clab-abr-$node python -P -m abr "$@"; }
+```
+
+The lab without Docker has the same roles as plain processes. Start it with `make local-up` and stop it with `make local-down`. There, `uv run abr show routes --socket run/local/noc/admin.sock` asks gw-noc.
+
+## Start and stop
+
+Once per machine:
+
+```
+make setup tools
+make image
+```
+
+Then:
+
+```
+make lab-up
+make lab-down
+```
+
+`make lab-up` starts whatever does not run and returns when the lab is healthy, which means that all 6 sessions are established and gw-noc has its 4 routes. You can run it again at any time.
+
+- After a change in `src/`, run `make lab-down lab-up`. The code is mounted into the containers, so it needs no new image.
+- After a change of `uv.lock`, run `make image` first.
+- After a restart of WSL the containers are still there, but their links are gone. `make lab-up` notices it and deploys them again.
+- Grants are valid for 24 hours. When less than an hour is left, `make lab-up` says so. Then run `make lab-down lab-gen lab-up`, which makes all keys, certificates and grants new.
+
+Never restart a container to fix something. It would come back without its links.
+
+## Look
+
+```
+uv run abr lab status --backend clab
+abr_on gw-noc show summary
+abr_on gw-noc show routes
+abr_on gw-noc show route netops.example/change.apply
+docker exec clab-abr-gw-noc tail /var/log/abr/events.jsonl
+```
+
+`status` lists every role, and after that whatever is wrong with sessions and routes. `show summary` has one line per neighbor. `show routes` has all candidates: `*>` is the best one, `*` could be used, and `!` was refused, with the reason behind it. `show route` adds the grant and the result of each check. If a role did not start, its error is in `/var/log/abr/out.log` of its container.
+
+To see it on the wire, read `wireshark/README.md`.
+
+## Send a request
+
+```
+abr_on noc-ops noc send netops.example/change.apply "a change" --config /etc/abr/client.yaml
+```
+
+The first line of the answer is the context id. Exit code 1 means that the change was not done. Exit code 3 means that nobody can say. Then ask with that id, and do not send the change again before you know:
+
+```
+abr_on noc-ops noc ask netops.example/change.apply CONTEXT --config /etc/abr/client.yaml
+```
+
+## Break and heal
+
+```
+uv run abr lab fault F5 --backend clab
+uv run abr lab heal --backend clab
+```
+
+| ID | What breaks |
+|---|---|
+| F1, F2 | agent-east is killed, or frozen |
+| F3, F4 | gw-east is killed, or frozen |
+| F5, F8 | The link between noc and east is cut, and nobody is told |
+| F6 | agent-east is drained and then stopped |
+| F7 | agent-hub is killed |
+| N1 | 10 ms more in each direction between all domains |
+| N2 | Nothing reaches gw-east, but it can still send |
+| N3 | noc and east lose 20 percent of all packets |
+
+`heal` undoes all of them, also several at once, and returns when the lab is healthy.
+
+To see what a fault does to requests, run it under load:
+
+```
+uv run abr lab scenario F5 --backend clab
+make scenarios BACKEND=clab GROUP=faults N=1
+```
+
+Each run writes its requests, events and executions into a folder in `runs/`, and prints one line with the result and the limit. All 11 together take about 5 minutes.
+
+## Take an agent out of service
+
+Drain it first. The gateway withdraws what the agent offers, and requests that are already on their way are still served.
+
+```
+abr_on gw-east drain
+abr_on gw-noc show routes
+```
+
+When gw-noc shows another best route, give the last requests time to finish. Then stop the agent and do your work. When the agent is back:
+
+```
+abr_on gw-east undrain
+```
+
+`drain` with the name of a capability takes out only that one.
+
+## Close a session
+
+```
+abr_on gw-noc neighbor shut rogue.example
+abr_on gw-noc neighbor open rogue.example
+```
+
+All routes from that neighbor are gone at once, and it stays that way until you open it again.
+
+A gateway does not write down what you did with `drain` and `shut`. After a restart it follows its configuration file again.
+
+## Replace a grant
+
+The owner of the namespace signs a new one, and the gateway of the provider reads it with `abr reload`. In the lab the folder `/etc/abr` of a node is `run/lab/nodes/NODE` on your machine.
+
+```
+uv run abr grant issue netops.example/change.apply east.example --max-extra 1 \
+  --key run/lab/ns/netops.example.key \
+  --out run/lab/nodes/gw-east/grants/netops.example_change.apply.grant
+abr_on gw-east reload
+```
+
+## Replace the key of a domain
+
+A domain signs its routes with its key, and every other domain has the public half in `domains.yaml`. There can be two keys for each domain, so nobody has to change at the same moment. These are the steps for east.example.
+
+1. Make the new key.
+
+   ```
+   uv run abr key new run/lab/nodes/gw-east/new.key
+   ```
+
+2. Add the public key that it printed to the entry of east.example in the `domains.yaml` of every gateway. Then tell all of them:
+
+   ```
+   for gw in noc east west hub rogue; do abr_on gw-$gw reload; done
+   ```
+
+3. Set `domain_key: /etc/abr/new.key` in `run/lab/nodes/gw-east/gateway.yaml` and run `abr_on gw-east reload`. From now on gw-east signs with the new key. If `abr_on gw-noc show routes` has a `!` and `unknown_key` for a route of east.example, that gateway does not know the new key yet.
+
+4. Wait 60 seconds, the lifetime of a route. Then remove the old key from every `domains.yaml` and reload all gateways again.
+
+Requests go on all the time. If the old key was stolen, do step 4 at once, because the thief can sign until the last domain has removed it.
+
+In the lab, `make lab-down lab-gen lab-up` brings back the usual state. Do that before you use the lab without Docker again, which still has the old key in its configuration.
+
+`abr reload` changes everything or nothing. If a file is wrong, the gateway goes on with what it had and the command says why.
+
+A TLS certificate is only read at the start. Replace the files and restart the gateway. Its neighbors use other routes meanwhile.
