@@ -3,6 +3,7 @@
 from collections import Counter
 from random import Random
 
+from damage import damaged
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -20,7 +21,7 @@ from abr.wire.messages import (
 )
 
 octet = st.integers(0, 255)
-label = st.from_regex(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", fullmatch=True)
+label = st.from_regex(r"[a-z0-9]([a-z0-9-]{0,8}[a-z0-9])?", fullmatch=True) | st.just("a" * 63)
 domain = st.lists(label, min_size=2, max_size=4).map(".".join).filter(lambda t: len(t) <= 253)
 capability = (
     st.tuples(domain, st.lists(label, min_size=1, max_size=8).map(".".join))
@@ -68,24 +69,6 @@ def test_any_message_survives_encoding_and_decoding():
     assert len(seen) == 4
 
 
-def damaged(whole: bytes, random: Random) -> bytes:
-    """One to three edits. Three times out of four behind the header, with a length that fits."""
-    data = bytearray(whole)
-    start = random.choice((0, 8, 8, 8))
-    for _ in range(random.randint(1, 3)):
-        at = random.randint(start, len(data))
-        match random.randrange(3):
-            case 0:
-                data[at : at + 1] = random.randbytes(1)
-            case 1:
-                data[at:at] = random.randbytes(random.randint(1, 4))
-            case 2:
-                del data[at : at + random.randint(1, 80)]
-    if start:
-        data[4:6] = len(data).to_bytes(2)
-    return bytes(data)
-
-
 def test_damaged_octets_raise_one_of_the_two_errors_and_nothing_else():
     outcomes = Counter()
 
@@ -95,7 +78,7 @@ def test_damaged_octets_raise_one_of_the_two_errors_and_nothing_else():
         whole, random = encode(sent), Random(seed)
         for _ in range(20):
             try:
-                read = decode(damaged(whole, random))
+                read = decode(damaged(whole, random, start=random.choice((0, 8, 8, 8))))
             except (WireError, UnusableRoute) as error:
                 outcomes[type(error).__name__] += 1
             else:

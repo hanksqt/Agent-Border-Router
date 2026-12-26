@@ -4,6 +4,20 @@ from dataclasses import replace
 from hashlib import sha256
 
 import pytest
+from cases import (
+    BAD_OPENS,
+    GOOD_OPENS,
+    ORIGIN,
+    PATH,
+    UNUSABLE,
+    USABLE,
+    VALUE,
+    VECTOR,
+    body,
+    changed,
+    lifetime,
+    with_octets,
+)
 from vectors import AT_NOC, CHANGE, DATA, GRANT, MESSAGES, OCTETS
 
 from abr.names import Capability
@@ -18,42 +32,6 @@ from abr.wire.codec import (
 from abr.wire.messages import MessageType, Notification, Open, Update
 
 OTHER = Capability.parse("netops.example/diag.path")
-
-
-def lp8(octets):
-    return bytes([len(octets)]) + octets
-
-
-def attributes(update):
-    """The three attributes of an encoded UPDATE that withdraws nothing, as [flags, type, value]."""
-    at = 8 + 2 + 1 + update[10]
-    found = []
-    while at < len(update):
-        size = int.from_bytes(update[at + 2 : at + 4])
-        found.append([update[at], update[at + 1], update[at + 4 : at + 4 + size]])
-        at += 4 + size
-    return found
-
-
-def body(capability=b"netops.example/change.apply", attrs=None, withdrawn=()):
-    """The body of an UPDATE from raw parts, so that every part can be wrong."""
-    names = b"".join(lp8(name) for name in withdrawn)
-    attrs = attributes(OCTETS["update_hops_1_2"]) if attrs is None else attrs
-    return (
-        len(names).to_bytes(2)
-        + names
-        + lp8(capability)
-        + b"".join(bytes([f, t]) + len(v).to_bytes(2) + v for f, t, v in attrs)
-    )
-
-
-def changed(kind, value):
-    """The attributes of the vector, one of them with another value."""
-    return [[f, t, value if t == kind else v] for f, t, v in attributes(OCTETS["update_hops_1_2"])]
-
-
-def value_of(kind):
-    return next(v for _, t, v in attributes(OCTETS["update_hops_1_2"]) if t == kind)
 
 
 # Section 3.27
@@ -111,23 +89,15 @@ def test_every_truncated_open_is_malformed():
         assert (error.value.code, error.value.subcode) == (2, 1), size
 
 
-@pytest.mark.parametrize(
-    "octets",
-    [
-        "0003 03 00 0001020304050607 0c 656173742e6578616d706c65 0000 ff",  # left over
-        "0003 03 00 0001020304050607 0c 456173742e6578616d706c65 0000",  # upper case
-        "0003 03 00 0001020304050607 0c e96173742e6578616d706c65 0000",  # not ASCII
-        "0003 03 00 0001020304050607 0c 656173742e6578616d706c65 0003 01 02 61",  # parameter cut
-    ],
-)
-def test_an_open_that_does_not_parse_is_2_1(octets):
+@pytest.mark.parametrize("what", BAD_OPENS)
+def test_an_open_that_does_not_parse_is_2_1(what):
     with pytest.raises(WireError) as error:
-        decode_body(MessageType.OPEN, bytes.fromhex(octets))
+        decode_body(MessageType.OPEN, bytes.fromhex(BAD_OPENS[what]))
     assert (error.value.code, error.value.subcode) == (2, 1)
 
 
 def test_unknown_parameters_reserved_octets_and_low_hold_times_do_not_break_an_open():
-    octets = "0000 09 ff 0001020304050607 0c 656173742e6578616d706c65 0008 63 01 00 01 03 616272"
+    (octets,) = GOOD_OPENS.values()
     parsed = decode_body(MessageType.OPEN, bytes.fromhex(octets))
     assert parsed == Open(0, 9, bytes(range(8)), "east.example", "abr")
 
@@ -155,41 +125,10 @@ def test_an_update_that_cannot_be_split_ends_the_session_with_3_1(octets):
 
 # Section 3.18, row 2
 
-ORIGIN, PATH, GRANT_TYPE = 1, 2, 3
-VECTOR = attributes(OCTETS["update_hops_1_2"])
-LIFETIME = 8  # offset inside ORIGIN
-HOP = value_of(PATH)[1 : 1 + 86]  # east's hop, 12 + 1 + 1 + 8 + 64 octets
-DIRECTION = 1 + 13  # offset of the first direction inside PATH
 
-
-def with_octets(value, at, octets):
-    return value[:at] + octets + value[at + len(octets) :]
-
-
-BROKEN = {
-    "no ORIGIN": VECTOR[1:],
-    "no PATH": [VECTOR[0], VECTOR[2]],
-    "no GRANT": VECTOR[:2],
-    "no attributes": [],
-    "ORIGIN twice": [VECTOR[0], *VECTOR],
-    "GRANT twice": [*VECTOR, VECTOR[2]],
-    "ORIGIN too short": changed(ORIGIN, value_of(ORIGIN)[:-1]),
-    "ORIGIN too long": changed(ORIGIN, value_of(ORIGIN) + b"\0"),
-    "lifetime 9": changed(ORIGIN, with_octets(value_of(ORIGIN), LIFETIME, b"\x00\x09")),
-    "lifetime 3601": changed(ORIGIN, with_octets(value_of(ORIGIN), LIFETIME, b"\x0e\x11")),
-    "PATH empty": changed(PATH, b""),
-    "PATH cut": changed(PATH, value_of(PATH)[:-1]),
-    "PATH too long": changed(PATH, value_of(PATH) + b"\0"),
-    "0 hops": changed(PATH, b"\0"),
-    "17 hops": changed(PATH, bytes([17]) + HOP * 17),
-    "direction 3": changed(PATH, with_octets(value_of(PATH), DIRECTION, b"\x03")),
-    "unknown and critical": [*VECTOR, [0x80, 9, b"x"]],
-}
-
-
-@pytest.mark.parametrize("what", BROKEN)
+@pytest.mark.parametrize("what", UNUSABLE)
 def test_a_broken_attribute_costs_only_the_route(what):
-    octets = body(attrs=BROKEN[what], withdrawn=[str(OTHER).encode()])
+    octets = body(attrs=UNUSABLE[what], withdrawn=[str(OTHER).encode()])
     with pytest.raises(UnusableRoute) as error:
         decode_body(MessageType.UPDATE, octets)
     assert error.value.capability == CHANGE
@@ -203,13 +142,15 @@ def test_an_attribute_that_runs_over_the_end_costs_only_the_route():
     assert error.value.capability == CHANGE
 
 
-def test_the_limits_themselves_are_allowed():
-    for lifetime in (b"\x00\x0a", b"\x0e\x10"):
-        attrs = changed(ORIGIN, with_octets(value_of(ORIGIN), LIFETIME, lifetime))
-        update = decode_body(MessageType.UPDATE, body(attrs=attrs))
-        assert update.route.origin.lifetime == int.from_bytes(lifetime)
-    update = decode_body(MessageType.UPDATE, body(attrs=changed(PATH, bytes([16]) + HOP * 16)))
-    assert len(update.route.path) == 16
+@pytest.mark.parametrize("what", USABLE)
+def test_a_route_inside_all_limits_is_accepted(what):
+    assert decode_body(MessageType.UPDATE, body(attrs=USABLE[what])).route.capability == CHANGE
+
+
+@pytest.mark.parametrize("seconds", [10, 3600])
+def test_the_lifetime_has_two_octets(seconds):
+    update = decode_body(MessageType.UPDATE, body(attrs=lifetime(seconds)))
+    assert update.route.origin.lifetime == seconds
 
 
 def test_an_unknown_attribute_without_the_critical_flag_is_dropped():
@@ -225,7 +166,7 @@ def test_attributes_may_come_in_any_order():
 
 
 def test_unknown_flag_bits_and_the_reserved_octet_of_origin_are_passed_on():
-    value = with_octets(value_of(ORIGIN), 10, b"\xff\xee")
+    value = with_octets(VALUE[ORIGIN], 10, b"\xff\xee")
     octets = body(attrs=changed(ORIGIN, value))
     update = decode_body(MessageType.UPDATE, octets)
     assert update.route.origin.safe
@@ -240,7 +181,7 @@ def test_unknown_flag_bits_and_the_reserved_octet_of_origin_are_passed_on():
     [
         (body(capability=b"netops.example/Change"), None),
         (body(capability=b"netops.example/chang\xe9"), None),
-        (body(attrs=changed(PATH, value_of(PATH).replace(b"hub.", b"HUB."))), CHANGE),
+        (body(attrs=changed(PATH, VALUE[PATH].replace(b"hub.", b"HUB."))), CHANGE),
         (body(withdrawn=[b"", b"netops.example/diag.path"]), CHANGE),
         (body(withdrawn=[b"netops", b"netops.example/diag.path"], attrs=[], capability=b""), None),
     ],
@@ -260,6 +201,7 @@ def test_a_notification_text_is_cut_at_200_octets_without_breaking_a_character()
     octets = encode(Notification(6, 2, "\u00e9" * 150))
     assert len(octets) <= 8 + 2 + 200
     assert decode(octets) == Notification(6, 2, "\u00e9" * 100)
+    assert decode(encode(Notification(6, 2, "x" * 300))) == Notification(6, 2, "x" * 200)
 
 
 def test_a_notification_that_is_not_utf_8_is_still_a_notification():

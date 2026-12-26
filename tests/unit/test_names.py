@@ -1,82 +1,30 @@
 """The grammar of Section 3.2 and the rule when one capability covers another."""
 
 import pytest
+from cases import BAD_CAPABILITIES, BAD_DOMAINS, GOOD_CAPABILITIES, GOOD_DOMAINS
 
 from abr.names import Capability, NameSyntaxError, check_domain
 
-LONG = "a" * 63
-DOMAIN_253 = f"{LONG}.{LONG}.{LONG}.{'b' * 61}"
-CAPABILITY_255 = f"a.bc/{LONG}.{LONG}.{LONG}.{'b' * 58}"
 
-
-@pytest.mark.parametrize(
-    "text", ["east.example", "a.b", "1.2", "x-y.example", "a--b.c", f"{LONG}.example", DOMAIN_253]
-)
+@pytest.mark.parametrize("text", GOOD_DOMAINS)
 def test_valid_domains_come_back_unchanged(text):
     assert check_domain(text) == text
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "",
-        "example",  # one label is not a domain
-        "East.example",
-        "east..example",
-        ".example",
-        "example.",
-        "east.example.",
-        "-a.example",
-        "a-.example",
-        "a_b.example",
-        "*.example",
-        " east.example",
-        "east.example\n",
-        "\u00e9ast.example",
-        "\u0435ast.example",  # Cyrillic letter that looks like e
-        "east.example/",
-        f"a{LONG}.example",
-        f"{DOMAIN_253}b",
-    ],
-)
+@pytest.mark.parametrize("text", BAD_DOMAINS)
 def test_invalid_domains_are_refused(text):
     with pytest.raises(NameSyntaxError):
         check_domain(text)
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "netops.example/change.apply",
-        "a.b/c",
-        "netops.example/1.2.3.4.5.6.7.8",
-        CAPABILITY_255,
-    ],
-)
+@pytest.mark.parametrize("text", GOOD_CAPABILITIES)
 def test_valid_capabilities_are_split_and_print_the_same_again(text):
     capability = Capability.parse(text)
     assert (capability.namespace, capability.name) == tuple(text.split("/"))
     assert str(capability) == text
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "",
-        "netops.example",
-        "netops.example/",
-        "/change.apply",
-        "netops/change.apply",
-        "netops.example/change/apply",
-        "netops.example/Change.apply",
-        "netops.example/change..apply",
-        "netops.example/.apply",
-        "netops.example/change.apply\n",
-        "netops.example/change apply",
-        "netops.example/1.2.3.4.5.6.7.8.9",
-        f"{CAPABILITY_255}b",
-    ],
-)
+@pytest.mark.parametrize("text", BAD_CAPABILITIES)
 def test_invalid_capabilities_are_refused(text):
     with pytest.raises(NameSyntaxError):
         Capability.parse(text)

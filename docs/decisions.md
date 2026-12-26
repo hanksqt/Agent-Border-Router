@@ -45,3 +45,6 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D32 | `tests/conftest.py` exists from Phase 0 on | Phase 1 | `make test` selects by marker, and the markers come from this file |
 | D33 | Lint rules S603 and S607 are off in `abr.checks` and in the tests | Switch them off line by line | These places start fixed tools by name, never anything that came from outside |
 | D34 | Work is committed straight to `main` | A feature branch per phase | One person works on the repo, and the phase checks look at CI on `main` |
+| D35 | TLS contexts are plain `SSLContext` objects with the strict flag set by hand | `ssl.create_default_context` | The default context writes session keys to the file named in `SSLKEYLOGFILE`. Key logs are allowed only in the lab, with `ABR_LAB=1` |
+| D36 | `UnusableRoute` says whether a name was the reason (`bad_name`) | Only the text `why` | The event log keeps `bad_name` and `treat_as_withdraw` apart |
+| D37 | The dissector checks names, limits and missing attributes itself | Show the fields and judge nothing | It is the only second decoder. A test feeds both decoders the same broken messages, and they have to agree on every one |

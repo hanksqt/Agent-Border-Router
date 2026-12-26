@@ -1655,7 +1655,7 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.crypto.grant` | `Grant`, `issue(private, Grant) -> bytes`, `parse(blob) -> Grant`, `check(blob, capability, origin, keys, now) -> Reason or None` | 1 |
 | `abr.pki` | `create_ca(path)`, `issue_leaf(ca, name, path)`, `server_context(...)`, `client_context(...)`, `peer_name(ssl_object) -> str or None` | 1 |
 | `abr.wire.messages` | `Open`, `Origin`, `Hop`, `Route`, `Update`, `Notification`, `Keepalive` | 2 |
-| `abr.wire.codec` | `encode(message) -> bytes`, `decode_header(bytes) -> (type, length)`, `decode_body(type, bytes) -> message`, `WireError(code, subcode, text)`, `UnusableRoute(capability, withdrawn, why)` | 2 |
+| `abr.wire.codec` | `encode(message) -> bytes`, `decode_header(bytes) -> (type, length)`, `decode_body(type, bytes) -> message`, `WireError(code, subcode, text)`, `UnusableRoute(capability, withdrawn, why, bad_name=False)` | 2 |
 | `abr.crypto.path` | `extend(private, route, me, direction, target) -> Route`, `check(route, me, keys) -> (Reason, domain) or None`, `is_valley_free(path) -> bool` | 2 |
 | `abr.session.fsm` | `SessionFsm(config, clock)` with `connected()`, `received(message)`, `closed(why)`, `tick()`, `shut()`, `deadline() -> float or None`. The first five return a list of actions: `Send`, `Close`, `Reset`, `SessionUp`, `SessionDown`, `Deliver` | 3 |
 | `abr.session.manager` | `SessionManager(config, core, events)` with `run()`, `shut(domain)`, `open(domain)`. The only module that opens ABRP sockets | 3 |

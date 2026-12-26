@@ -138,9 +138,9 @@ def test_a_missing_key_comes_before_a_wrong_key_id_and_that_before_a_bad_signatu
     broken = hop_changed(AT_NOC, 0, signature=bytes(64))
     only_east = KeyStore(domains={EAST: [public_bytes(PRIVATE[EAST])]}, anchors={})
     assert check(broken, NOC, only_east) == (Reason.NO_KEY, HUB)
-    wrong_id = hop_changed(broken, 1, key_id=bytes(8))
+    wrong_id = hop_changed(broken, 0, key_id=bytes(8))
     assert check(wrong_id, NOC, only_east) == (Reason.NO_KEY, HUB)
-    assert check(wrong_id, NOC, KEYS) == (Reason.UNKNOWN_KEY, HUB)
+    assert check(wrong_id, NOC, KEYS) == (Reason.UNKNOWN_KEY, EAST)
     assert check(broken, NOC, KEYS) == (Reason.BAD_HOP_SIGNATURE, EAST)
 
 

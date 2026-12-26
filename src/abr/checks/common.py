@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
 from typing import Any
 
 from abr import ROOT
@@ -26,16 +29,38 @@ def find(pattern: str, text: str) -> str:
     return match.group(1) if match else ""
 
 
-def passed(*selection: str) -> int:
-    """How many of the selected tests passed. Raises if one failed, was skipped or none ran."""
+_PASSED = r"^(\d+) passed(?:, \d+ deselected)? in "
+
+
+def pytest(*selection: str) -> str:
+    """The output of the selected tests. Raises if one failed, was skipped or none ran."""
     done = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", *selection], capture_output=True, text=True, cwd=ROOT
     )
-    last = done.stdout.strip().splitlines()[-1] if done.stdout.strip() else done.stderr.strip()
-    count = find(r"^(\d+) passed in ", last)
-    if done.returncode != 0 or not count:
+    if done.returncode != 0 or not find(_PASSED, done.stdout):
+        last = (done.stdout.strip() or done.stderr.strip()).splitlines()[-1]
         raise AssertionError(f"pytest {' '.join(selection)}: {last}")
-    return int(count)
+    return done.stdout
+
+
+def passed(*selection: str) -> int:
+    """How many of the selected tests passed."""
+    return int(find(_PASSED, pytest(*selection)))
+
+
+def tshark(capture: Path, *argv: str) -> str:
+    """What TShark prints for a capture, with our dissector and without the user's settings."""
+    dissector = f"lua_script:{ROOT / 'wireshark/abrp.lua'}"
+    with tempfile.TemporaryDirectory() as empty:
+        done = subprocess.run(
+            ["tshark", "-X", dissector, "-r", str(capture), *argv],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "HOME": empty, "WIRESHARK_CONFIG_DIR": empty},
+        )
+    if done.returncode != 0 or "lua" in done.stderr.lower():  # a broken script is no error to it
+        raise AssertionError(f"tshark: {done.stderr.strip()}")
+    return done.stdout
 
 
 def ci_run(limit: float = 1500) -> dict[str, Any]:

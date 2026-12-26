@@ -1,7 +1,7 @@
 UV ?= uv
 
 .DEFAULT_GOAL := help
-.PHONY: help setup tools tools-coredns tools-tla tools-tck lint test check-all
+.PHONY: help setup tools tools-coredns tools-tla tools-tck lint test test-dissector check-all
 
 help: ## show this list
 	@grep -hE '^[a-zA-Z0-9%-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 18
@@ -22,6 +22,9 @@ lint: ## ruff check, ruff format check, mypy
 
 test: ## unit and property tests (no Docker, no lab, no key)
 	$(UV) run pytest -q
+
+test-dissector: ## golden captures read by TShark with wireshark/abrp.lua (needs tshark)
+	$(UV) run pytest -q -m dissector
 
 check-p%: ## acceptance check of one phase, for example make check-p0
 	@$(UV) run python -m abr.checks p$*
