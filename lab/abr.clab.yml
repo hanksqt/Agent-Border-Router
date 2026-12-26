@@ -63,6 +63,7 @@ topology:
       network-mode: bridge          # any value but none, host or container means the mgmt network above
       binds:
         - ../.secrets:/run/secrets:ro
+        - ../lab:/opt/abr/lab:ro        # the catalog for abr noc ticket
       exec:
         - ip addr add 10.10.0.10/24 dev eth1
         - sh -c 'echo 10.10.0.1 gw.noc.example >> /etc/hosts'

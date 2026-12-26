@@ -1258,6 +1258,7 @@ topology:
       network-mode: bridge          # any value but none, host or container means the mgmt network above
       binds:
         - ../.secrets:/run/secrets:ro
+        - ../lab:/opt/abr/lab:ro        # the catalog for abr noc ticket
       exec:
         - ip addr add 10.10.0.10/24 dev eth1
         - sh -c 'echo 10.10.0.1 gw.noc.example >> /etc/hosts'
@@ -1779,7 +1780,6 @@ All checked on December 25, 2026. Do not upgrade anything while building. If a p
 | PyYAML | 6.0.5 | PyPI | Config and lab files |
 | typer | 0.29.5 | PyPI | CLI |
 | anthropic | 2.25.0 | PyPI, December 22, 2026 | Ticket brain |
-| matplotlib | 3.11.2 | PyPI, same pin as AI-Fabric-Bench | Report charts, dependency group `report` |
 | pytest, pytest-asyncio, pytest-timeout | 9.2.0, 1.5.0, 2.4.0 | PyPI | Tests |
 | hypothesis | 6.179.0 | PyPI | Property tests |
 | ruff, mypy, types-PyYAML | 0.17.8, 2.5.0, 6.0.12.20261223 | PyPI | Lint and types |
@@ -1803,12 +1803,12 @@ All checked on December 25, 2026. Do not upgrade anything while building. If a p
 
 | Setting | Value |
 |---|---|
-| Name, version | `agent-border-router`, 0.1.0 until Phase 13, module `abr` |
+| Name, version | `agent-border-router`, 1.0.0 since the last change in `src/` (Phase 12), module `abr` |
 | Python | `>=3.14,<3.15` |
 | Build backend | `uv_build>=0.14.0,<0.15` with `module-name = "abr"` |
 | Runtime dependencies | The first block of 5.3 without starlette: `a2a-sdk[http-server]`, `anthropic`, `cryptography`, `dnspython`, `httpx`, `pydantic`, `pyyaml`, `typer`, `uvicorn`, all pinned with `==` |
 | Script | `abr = "abr.cli:app"`, added in Phase 1 with the commands that exist, more in later phases |
-| Groups | `dev` (tests, lint, types), `draft` (xml2rfc), `report` (matplotlib) |
+| Groups | `dev` (tests, lint, types), `draft` (xml2rfc) |
 | uv | `exclude-newer = "2026-12-26T00:00:00Z"`, so a fresh resolve gives the verified set |
 | pytest | `testpaths = ["tests"]`, `asyncio_mode = "auto"`, `timeout = 60`, markers `unit`, `property`, `dissector`, `local`, `lab`, set automatically from the test's folder by `tests/conftest.py`. Default selection: `-m "unit or property"` |
 | ruff | `line-length = 100`, `target-version = "py314"`, rules E, F, W, I, UP, B, S, with S101 allowed in tests |

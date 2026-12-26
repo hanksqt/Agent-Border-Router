@@ -118,7 +118,8 @@ def test_nobody_can_write_to_the_repo(inside):
     for path in ("/opt/abr/src/abr/x", "/etc/abr/x"):
         code, output = inside("gw-noc", "touch", path)
         assert (code, "Read-only file system" in output) == (1, True)
-    assert "Read-only" in inside("noc-ops", "touch", "/run/secrets/x")[1]
+    for path in ("/run/secrets/x", "/opt/abr/lab/x"):
+        assert "Read-only" in inside("noc-ops", "touch", path)[1]
 
 
 # Roles
@@ -142,6 +143,14 @@ def test_up_from_nothing(lab):
     assert set(lab.states()) == {"dns", *GATEWAYS, *AGENTS}
     assert set(lab.states().values()) == {"running"}
     assert best_at_noc(lab) == ROUTES
+
+
+def test_a_ticket_from_the_container_of_the_client(healthy):
+    ticket = yaml.safe_load((ROOT / "tests/data/tickets.yaml").read_text())[12]["ticket"]
+    done = subprocess.run(healthy.noc("ticket", ticket), capture_output=True, text=True)
+    assert (done.returncode, done.stderr) == (0, "")
+    assert done.stdout.startswith("choice:       secops.example/ioc.lookup\n")
+    assert done.stdout.endswith("answer:       done by agent-hub\n")
 
 
 def test_up_twice(healthy):

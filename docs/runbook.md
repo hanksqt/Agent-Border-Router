@@ -71,6 +71,12 @@ uv run abr noc ticket "Is this file hash known bad? 44d88612fea8a8f36de82e1278ab
 
 It prints the capability and the reason before it sends anything. If the capability can change something, like `host.isolate`, it asks you first. It only picks names from `lab/catalog.yaml` that have a route at this moment. If none of them fits, nothing is sent and the exit code is 1.
 
+With the containers, noc-ops is the computer of the NOC. `-it` lets you answer the question:
+
+```
+docker exec -it clab-abr-noc-ops python -P -m abr noc ticket "Add VLAN 120 to the SR Linux access port facing the new badge reader."
+```
+
 Keyword rules read the ticket. With `--brain claude` Claude Haiku does, and that needs your own API key. This stores it without leaving it in the history of your shell:
 
 ```

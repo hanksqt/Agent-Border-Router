@@ -1,6 +1,6 @@
 [project]
 name = "agent-border-router"
-version = "0.1.0"
+version = "1.0.0"
 description = "A border router for AI agents: a BGP style routing protocol for agent capabilities, with signed origins and paths"
 readme = "README.md"
 license = "MIT"
@@ -32,7 +32,6 @@ dev = [
     "types-pyyaml==6.0.12.20261223",
 ]
 draft = ["xml2rfc==3.35.0"]
-report = ["matplotlib==3.11.2"]
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15"]
