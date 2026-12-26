@@ -1,0 +1,13 @@
+# What the NOC of noc.example calls the things that others offer (PROJECT_SPEC.md, Section 4.14).
+# The ticket brain only knows these names and texts, and none from other domains.
+capabilities:
+  - name: netops.example/change.apply.srlinux
+    description: Change configuration on Nokia SR Linux switches
+  - name: netops.example/change.apply.panos
+    description: Change rules or configuration on Palo Alto firewalls
+  - name: netops.example/diag.path
+    description: Find out where traffic between two points goes or stops. Read only
+  - name: secops.example/ioc.lookup
+    description: Look up an address, domain or file hash in threat intelligence. Read only
+  - name: secops.example/host.isolate
+    description: Cut a compromised host off from the network

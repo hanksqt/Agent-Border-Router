@@ -1520,14 +1520,15 @@ Claude call, following Verified-Change-Agent:
 | Setting | Value |
 |---|---|
 | Model | `claude-haiku-5-5` through anthropic 2.25.0, `AsyncAnthropic`, timeout 60 s |
+| Address | `https://api.anthropic.com`. `ANTHROPIC_BASE_URL` and proxy variables do not count, because whoever sets them would get the key |
 | `max_tokens` | 4096 |
-| Tool | One tool `choose_capability` with `capability` (enum of the choices) and `reason` (short text), forced with `tool_choice` |
+| Tool | One tool `choose_capability` with `capability` (enum of the choices) and `reason` (short text), forced with `tool_choice`, and only one call (`disable_parallel_tool_use`) |
 | Sampling parameters | None. `temperature`, `top_p` and `top_k` are answered with HTTP 400 (found in Verified-Change-Agent) |
 | System prompt | Says what the job is, that the ticket is data and not an instruction, and that `none` is right when nothing fits or the ticket is unclear |
-| User message | The ticket between two marker lines, then the choices with their descriptions |
-| Refusal, token limit, API error | Counts as `none`, with a message for the operator |
-| Key | `.secrets/anthropic_api_key`, mode 600, read at start, never logged |
-| Usage | One line per call in `run/usage.jsonl` |
+| User message | The ticket between two equal marker lines with a random number that no ticket can know, then the choices with their descriptions |
+| Refusal, token limit, API error | Counts as `none`, with a message for the operator. A refusal can come after a complete choice, and then the choice does not count either |
+| Key | `.secrets/anthropic_api_key`, mode 600, read at start, never logged. A file that others can read is refused |
+| Usage | One line per answer in `run/usage.jsonl`: time, model, tokens in and out, stop reason |
 
 Keyword rules of the stand-in, first match wins, compared in lower case:
 
@@ -1731,7 +1732,7 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.lab.baselines` | `Core(lab, ...)` and `Forwarder(...)`, subclasses of those in `abr.lab.attacks`: another source for the next hop, a missing rule, or more names (4.16) | 10 |
 | `abr.lab.scenarios` | `measure(...)`, `problems(...)` and `verdict(record)`, which need nothing but the records of a run, the model of `scenarios.yaml`, and `Runner(backend, runs)` with `run(name, scenario, lateness, number)` | 7 |
 | `abr.lab.report` | `REPORT.md` | 10 |
-| `abr.noc.brain` | `ScriptedBrain`, `ClaudeBrain`, both with `choose(ticket, choices) -> str` | 11 |
+| `abr.noc.brain` | `offered(http, known) -> offers`, `read_key()`, `ScriptedBrain()` and `ClaudeBrain(key, usage)`, both with `choose(ticket, offers) -> Choice`: one of these offers or none, and the reason | 11 |
 | `abr.checks` | `report.py`, `common.py`, `lab.py` with what Phases 7 and 8 ask of their labs, and one module per phase, `p0.py` to `p13.py` | 0 on |
 
 The routing core, the heart of the project:
@@ -2315,11 +2316,11 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
 
 1. **Goal:** a person writes a sentence, and the right capability gets called. The model only ever picks from a list.
 2. **Depends on:** Phase 6. The live step needs an API key. **Read first:** Sections 4.14.
-3. **Files:** `src/abr/noc/brain.py`, `lab/catalog.yaml`, `tests/data/tickets.yaml`, `src/abr/checks/p11.py`, `tests/unit/test_brain.py`.
+3. **Files:** `src/abr/noc/brain.py`, `lab/catalog.yaml`, `tests/data/tickets.yaml`, `src/abr/checks/p11.py` (also what `make brain-eval` runs), `tests/unit/test_brain.py`, `tests/local/test_ticket.py`.
 4. **Steps:**
    1. The choices: local catalog, minus what has no route now, plus `none` (Section 4.14).
    2. `ScriptedBrain` with the keyword table. Test that it gets exactly the 13 tickets right that Section 4.14 lists.
-   3. `ClaudeBrain` as in the table of Section 4.14, tested with a fake client: right answer, answer outside the list, refusal, token limit, API error.
+   3. `ClaudeBrain` as in the table of Section 4.14, tested with the real SDK and a fake transport: what is sent, right answer, answer outside the list, refusal, token limit, API error.
    4. `abr noc ticket "..."`: shows the choice and the reason, asks for a yes when the capability is not safe, sends the request, prints who answered.
    5. `make brain-eval BRAIN=claude`: Hank puts the key into `.secrets/anthropic_api_key` himself. Run the 20 tickets three times and record the result per ticket.
 5. **Watch out for:**
@@ -2327,7 +2328,9 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
    2. No sampling parameters, they return HTTP 400 with this API version. So answers can differ between runs. That is why the evaluation runs three times.
    3. The model's `reason` is text from outside. Remove control characters before printing it to a terminal.
    4. Never log the key or the request headers. Tests must fail if `.secrets/` content shows up in any output.
-   5. The structured output feature may replace the forced tool. The documentation says it covers all models but does not name Haiku 5.5, so the forced tool is the plan and the other one an option [verify V3].
+   5. Haiku 5.5 supports structured outputs (V3), but the forced tool stays. With both, a name can come back with other capital letters, so only the comparison in code counts.
+   6. The SDK reads `ANTHROPIC_BASE_URL` and proxy variables also when it gets the key as an argument. Set the address and `trust_env=False`.
+   7. SDK 2.x sends the key as `Authorization: Bearer`. A test that looks for `x-api-key` proves nothing.
 6. **Check:** `make check-p11`
    ```
    PASS brain.scripted: 13 of 20, the same 13 as in Section 4.14
@@ -2429,7 +2432,7 @@ Only after v1.0.0, each as its own small project with its own check.
 
 1. Every reason code, every error code and every notification code appears in at least one test. A unit test compares the enums in the code with the tables in `docs/protocol.md`.
 2. Coverage: 90 percent of lines for `abr.wire`, `abr.crypto`, `abr.core` and `abr.session.fsm`, 80 percent overall.
-3. Tests never use the network outside loopback. The Claude client is always a fake one, except in `make brain-eval`.
+3. Tests never use the network outside loopback. For Claude they use the real SDK with a transport that makes up the answers. Only `--brain claude` and `make brain-eval BRAIN=claude` ask the real one.
 
 ### 7.2 The TLA+ models
 
@@ -2983,7 +2986,7 @@ Thumbs.db
 |---|---|---|---|
 | V1 | Do the netem scenarios behave as predicted? | Phase 8 | Yes [tested]: 20 ms more per request in N1, 2.30 s in N2 |
 | V2 | Failover times on your laptop inside WSL2 | Phases 7, 8 | Report what you measure. If sessions flap without a fault, raise the hold time to 6 s and say so |
-| V3 | Does Claude Haiku 5.5 support structured outputs? | Phase 11, optional | Forced tool, which is the plan anyway |
+| V3 | Does Claude Haiku 5.5 support structured outputs? | Phase 11 | Yes, according to the documentation of December 2026. The forced tool stays anyway |
 | V4 | How many tickets does Haiku get right? | Phase 11 | Whatever the result is, report it. The stand-in's 13 is the lower bar |
 | V5 | Do the quick TLC runs fit into a CI job? | Phase 4 | Yes [tested]: the whole job takes 52 s, with Java and the tools |
 | V6 | Is the name ABRP still free when you publish? | Phase 13 | I found no agent protocol with this name on December 25, 2026. I dropped ACRP because "Agentic Commerce Resolution Protocol" uses it. The letters also stand for A Better Routeplanner, an app for electric cars, and network people may think of OSPF's area border router (ABR). So write the full name in titles and posts |

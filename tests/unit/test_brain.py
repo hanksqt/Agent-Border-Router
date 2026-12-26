@@ -1,0 +1,328 @@
+"""The ticket brain (Section 4.14). Claude is always a fake here, nothing leaves this machine."""
+
+import json
+import time
+
+import httpx
+import httpx2
+import pytest
+import yaml
+from stage import task
+
+from abr import ROOT, jsonl
+from abr.config import load
+from abr.noc.brain import CATALOG, Catalog, ClaudeBrain, Offer, ScriptedBrain, offered
+
+SPEC = (ROOT / "PROJECT_SPEC.md").read_text().partition("\n### 4.14 ")[2].partition("\n### ")[0]
+TICKETS = yaml.safe_load((ROOT / "tests/data/tickets.yaml").read_text())
+KNOWN = load(CATALOG, Catalog).capabilities
+APPLY, DIAG = "netops.example/change.apply", "netops.example/diag.path"
+LOOKUP, ISOLATE = "secops.example/ioc.lookup", "secops.example/host.isolate"
+SAFE = (LOOKUP, DIAG)
+ALL = [Offer(one.name, one.description, safe=str(one.name) in SAFE) for one in KNOWN]
+
+
+def table(first_row):
+    """The rows of a table in Section 4.14, each as a list of cells."""
+    rows = SPEC.partition(f"\n{first_row}\n")[2].partition("\n\n")[0].splitlines()[1:]
+    return [[cell.strip().strip("`") for cell in row.strip("|").split("|")] for row in rows]
+
+
+IN_THE_SPEC = table("| # | Ticket | Right answer | Stand-in |")
+
+
+def test_the_data_is_that_of_the_spec():
+    short = [
+        [str(number), one["ticket"], one["answer"].rpartition("/")[2]]
+        for number, one in TICKETS.items()
+    ]
+    assert short == [row[:3] for row in IN_THE_SPEC]
+    assert len(short) == 20
+    assert [[str(one.name), one.description] for one in KNOWN] == table("| Name | Description |")
+
+
+async def test_the_stand_in_gets_the_13_of_the_spec():
+    right = []
+    for number, one in TICKETS.items():
+        choice = await ScriptedBrain().choose(one["ticket"], ALL)
+        if str(choice.offer.name if choice.offer else "none") == one["answer"]:
+            right.append(number)
+    assert right == [int(row[0]) for row in IN_THE_SPEC if row[3] == "right"]
+    assert len(right) == 13
+
+
+@pytest.mark.parametrize(("name", "words"), table("| Choice | Words |")[:-1])
+async def test_every_keyword_of_the_spec_counts(name, words):
+    for word in words.split(", "):
+        choice = await ScriptedBrain().choose(f"Something about {word.upper()} please", ALL)
+        assert (str(choice.offer.name), choice.reason) == (name, f"the ticket says {word!r}")
+
+
+async def test_the_first_rule_wins():
+    choice = await ScriptedBrain().choose("Isolate the host with this hash, VLAN 7", ALL)
+    assert str(choice.offer.name) == ISOLATE
+
+
+class Gateway:
+    """gw.noc.example with these routes, and agents behind it that do everything at once."""
+
+    def __init__(self, routes):
+        self.routes, self.messages = routes, []
+        self.answer = {"jsonrpc": "2.0", "id": 1, "result": {"task": task()}}
+
+    def client(self, file=None):
+        transport = httpx.MockTransport(self._handle)
+        return httpx.AsyncClient(transport=transport, base_url="https://gw.noc.example:8443")
+
+    def _handle(self, request):
+        if self.routes is None:
+            raise httpx.ConnectTimeout("")  # httpx has no words for it either
+        path = request.url.path
+        if path == "/catalog":
+            names = [{"name": name, "safe": safe} for name, safe in self.routes.items()]
+            return httpx.Response(200, json={"capabilities": names})
+        name = path.removeprefix("/cap/").removesuffix("/.well-known/agent-card.json")
+        if request.method == "GET":
+            url = f"https://gw.noc.example:8443/cap/{name}"
+            here = {"url": url, "protocolBinding": "JSONRPC", "protocolVersion": "1.0"}
+            return httpx.Response(200, json={"name": "agent", "supportedInterfaces": [here]})
+        message = json.loads(request.content)["params"]["message"]
+        self.messages.append((name, message["parts"][0]["text"]))
+        return httpx.Response(200, json=self.answer)
+
+
+async def on_offer(routes):
+    """What the NOC offers its brain when its gateway has these routes."""
+    async with Gateway(routes).client() as http:
+        return await offered(http, KNOWN)
+
+
+@pytest.mark.parametrize(
+    ("routes", "offers"),
+    [
+        ({}, {}),
+        (
+            {APPLY: False, LOOKUP: True},
+            {f"{APPLY}.srlinux": False, f"{APPLY}.panos": False, LOOKUP: True},
+        ),
+        (  # the gateway uses the longest name that it knows
+            {"netops.example/change": True, f"{APPLY}.panos": False},
+            {f"{APPLY}.srlinux": True, f"{APPLY}.panos": False},
+        ),
+        ({f"{ISOLATE}.now": False, "elsewhere.example/ioc.lookup": True}, {}),
+    ],
+)
+async def test_only_what_has_a_route_now_is_on_offer(routes, offers):
+    found = await on_offer(routes)
+    assert {str(one.name): one.safe for one in found} == offers
+    texts = {one.name: one.description for one in KNOWN}
+    assert all(one.description == texts[one.name] for one in found)
+
+
+async def test_a_rule_without_a_route_gives_none():
+    offers = await on_offer({LOOKUP: True})
+    choice = await ScriptedBrain().choose("Isolate the host with this hash", offers)
+    assert (choice.offer, choice.reason) == (None, f"{ISOLATE!r} is not on offer")
+
+
+KEY = "sk-ant-not-a-key"
+MORE = {  # what an answer has besides its content (docs of the Messages API, December 2026)
+    "id": "msg_01XFDUDYJgAACzvnptvVoYEL",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-haiku-5-5",
+    "stop_sequence": None,
+    "stop_details": None,
+    "usage": {
+        "input_tokens": 812,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 61,
+        "service_tier": "standard",
+    },
+}
+
+
+def says(stop_reason, *content, **more):
+    return 200, MORE | {"content": list(content), "stop_reason": stop_reason} | more
+
+
+def picks(**choice):
+    """The part of an answer in which Claude uses the tool."""
+    return {
+        "type": "tool_use",
+        "id": "toolu_01D7FLrfh4GYq7yT1ULFeyMV",
+        "name": "choose_capability",
+        "input": choice,
+        "caller": {"type": "direct"},
+    }
+
+
+def refuses(status, kind, message):
+    error = {"type": kind, "message": message}
+    return status, {"type": "error", "error": error, "request_id": "req_011CSHoEeqs5C35K2UUqR7Fy"}
+
+
+class Claude:
+    """api.anthropic.com with a prepared answer. It sees what the SDK sends."""
+
+    def __init__(self, monkeypatch):
+        self.asked, self.proxies = [], []
+        self.answer = says("tool_use", picks(reason="It stops somewhere", capability=DIAG))
+        init = httpx2.AsyncHTTPTransport.__init__
+
+        def made(transport, *args, proxy=None, **more):
+            self.proxies.append(proxy)
+            init(transport, *args, proxy=proxy, **more)
+
+        monkeypatch.setattr(httpx2.AsyncHTTPTransport, "__init__", made)
+        monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", self._handle)
+
+    async def _handle(self, request):
+        await request.aread()
+        self.asked.append(request)
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        status, body = self.answer
+        headers = {"x-should-retry": "false"}  # or the SDK waits and tries again
+        return httpx2.Response(status, json=body, headers=headers, request=request)
+
+    def body(self):
+        """The last request."""
+        return json.loads(self.asked[-1].content)
+
+
+@pytest.fixture
+def claude(monkeypatch):
+    return Claude(monkeypatch)
+
+
+@pytest.fixture
+def usage(tmp_path):
+    return tmp_path / "run/usage.jsonl"  # the folder is not there yet
+
+
+@pytest.fixture
+def brain(claude, usage):
+    return ClaudeBrain(KEY, usage)
+
+
+async def test_what_claude_is_asked(claude, brain):
+    ticket = "app01 and db02 stopped talking"
+    choice = await brain.choose(ticket, ALL)
+    assert (str(choice.offer.name), choice.reason) == (DIAG, "It stops somewhere")
+
+    [request] = claude.asked
+    assert (request.method, str(request.url)) == ("POST", "https://api.anthropic.com/v1/messages")
+    assert request.headers["authorization"] == f"Bearer {KEY}"
+    assert set(request.extensions["timeout"].values()) == {60}
+
+    body = claude.body()
+    # Haiku 5.5 answers temperature, top_p and top_k with HTTP 400
+    assert body.keys() == {"model", "max_tokens", "system", "tools", "tool_choice", "messages"}
+    assert (body["model"], body["max_tokens"]) == ("claude-haiku-5-5", 4096)
+    [tool] = body["tools"]
+    forced = {"type": "tool", "name": tool["name"], "disable_parallel_tool_use": True}
+    assert body["tool_choice"] == forced
+    schema = tool["input_schema"]
+    assert schema["required"] == list(schema["properties"]) == ["reason", "capability"]
+    names = [str(one.name) for one in ALL]
+    assert schema["properties"]["capability"]["enum"] == [*names, "none"]
+
+    [message] = body["messages"]
+    assert message["role"] == "user"
+    assert ticket not in body["system"]
+    before, _, after = message["content"].partition(ticket)
+    assert not any(name in before for name in names)
+    assert all(f"{one.name}: {one.description}" in after for one in ALL)
+    assert "none: " in after
+
+
+async def test_a_ticket_cannot_know_the_lines_around_it(claude, brain):
+    marks = set()
+    for _ in range(2):
+        await brain.choose("first line\nlast line", ALL)
+        lines = claude.body()["messages"][0]["content"].splitlines()
+        first = lines.index("first line")
+        assert lines[first + 1] == "last line"
+        assert lines[first - 1] == lines[first + 2]
+        marks.add(lines[first - 1])
+    assert len(marks) == 2
+
+
+@pytest.mark.parametrize(
+    ("name", "reason"),
+    [
+        ("none", "because"),
+        (f"{APPLY}.junos", f"'{APPLY}.junos' is not on offer"),
+        (ISOLATE, f"{ISOLATE!r} is not on offer"),  # it is in the catalog, but has no route
+        (APPLY, f"{APPLY!r} is not on offer"),
+        (DIAG.upper(), f"{DIAG.upper()!r} is not on offer"),
+        ("", "'' is not on offer"),
+    ],
+)
+async def test_only_a_name_on_offer_counts(claude, brain, name, reason):
+    claude.answer = says("tool_use", picks(reason="because", capability=name))
+    offers = [one for one in ALL if str(one.name) != ISOLATE]
+    choice = await brain.choose("Isolate it", offers)
+    assert (choice.offer, choice.reason) == (None, reason)
+
+
+GOOD = picks(reason="because", capability=DIAG)
+REFUSAL = {
+    "type": "refusal",
+    "category": "cyber",
+    "explanation": "This request was declined by a safety classifier.",
+}
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (says("refusal", stop_details=REFUSAL), "refusal"),
+        (says("refusal", GOOD, stop_details=REFUSAL), "refusal"),  # it can come after the choice
+        (says("max_tokens", GOOD), "max_tokens"),
+        (says("end_turn", {"type": "text", "text": DIAG, "citations": None}), "end_turn"),
+        (says("tool_use", picks(reason="because")), "tool_use"),
+        (says("tool_use", picks(capability=DIAG)), "tool_use"),
+        (says("tool_use", picks(reason="because", capability=[DIAG])), "tool_use"),
+        (says("tool_use", GOOD, picks(reason="or this", capability=ISOLATE)), "tool_use"),
+        (refuses(401, "authentication_error", "invalid x-api-key"), "invalid x-api-key"),
+        (refuses(400, "invalid_request_error", "credit balance is too low"), "credit balance"),
+        (refuses(529, "overloaded_error", "Overloaded"), "Overloaded"),
+        (httpx2.ConnectError("no way there"), "no way there"),
+        (httpx2.ReadTimeout("too slow"), "timed out"),
+    ],
+)
+async def test_without_a_whole_answer_nothing_is_chosen(claude, brain, answer, reason, monkeypatch):
+    async def no_time(seconds):
+        """The SDK tries a lost connection again after a while."""
+
+    monkeypatch.setattr("anyio.sleep", no_time)
+    claude.answer = answer
+    choice = await brain.choose("Where does it stop?", ALL)
+    assert choice.offer is None
+    assert reason in choice.reason
+
+
+async def test_every_answer_leaves_a_line_with_its_tokens(claude, brain, usage):
+    await brain.choose("Where does it stop?", ALL)
+    claude.answer = says("refusal", stop_details=REFUSAL)
+    await brain.choose("Where does it stop?", ALL)
+    claude.answer = refuses(401, "authentication_error", "invalid x-api-key")
+    await brain.choose("Where does it stop?", ALL)
+    lines = list(jsonl.read(usage))
+    assert all(abs(line.pop("t") - time.time()) < 60 for line in lines)
+    tokens = {"model": "claude-haiku-5-5", "input_tokens": 812, "output_tokens": 61}
+    assert lines == [tokens | {"stop_reason": "tool_use"}, tokens | {"stop_reason": "refusal"}]
+
+
+async def test_no_environment_sends_the_key_elsewhere(claude, brain, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://elsewhere.example")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "another one")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
+    await brain.choose("Where does it stop?", ALL)
+    [request] = claude.asked
+    assert request.url.host == "api.anthropic.com"
+    assert request.headers["authorization"] == f"Bearer {KEY}"
+    assert claude.proxies == [None]
