@@ -3,20 +3,24 @@
 import base64
 import re
 import time
+from dataclasses import replace
 
 import pytest
 from typer.testing import CliRunner
+from vectors import AT_NOC, DATA, OCTETS
 
 from abr.cli import app
 from abr.crypto.grant import Grant, check, issue, parse
 from abr.crypto.keys import KeyStore, load_private, new_key, public_bytes
 from abr.names import Capability
+from abr.wire.codec import encode
+from abr.wire.messages import Notification, Update
 
 
 @pytest.fixture
 def abr():
-    def run(*argv):
-        return CliRunner().invoke(app, [str(a) for a in argv])
+    def run(*argv, stdin=None):
+        return CliRunner().invoke(app, [str(a) for a in argv], input=stdin)
 
     return run
 
@@ -84,6 +88,125 @@ def test_grant_show_survives_times_that_no_calendar_has(abr, tmp_path):
     done = abr("grant", "show", tmp_path / "forever.grant")
     assert done.exit_code == 0
     assert "18446744073709551615" in done.output
+
+
+# Section 3.27 as an operator sees it
+
+
+def test_decode_prints_every_field_of_a_route_and_the_path_with_the_origin_first(abr):
+    signature_1 = DATA["intermediate"]["signature_1"]
+    signature_2 = DATA["intermediate"]["signature_2"]
+    done = abr("decode", OCTETS["update_hops_1_2"].hex())
+    assert done.exit_code == 0, done.output
+    assert done.output.splitlines() == [
+        "UPDATE, 406 octets",
+        "  withdrawn:    none",
+        "  capability:   netops.example/change.apply",
+        "  issued:       2027-01-15 08:00:00 UTC, 1800000000000 ms",
+        "  lifetime:     60 s",
+        "  safe:         no",
+        "  card digest:  8367cd66fdd136bba8ba23f8805bb050dd6289401c8ec3b0be44a3c233eef90d",
+        "  path:         origin first",
+        "    1. east.example up",
+        "       key id 34750f98bd59fcfc",
+        f"       signature {signature_1}",
+        "    2. hub.example down",
+        "       key id b62e867fa2f33afe",
+        f"       signature {signature_2}",
+        "  grant:        140 octets",
+        "    capability:   netops.example/change.apply",
+        "    extra labels: 1",
+        "    origin:       east.example",
+        "    valid from:   2027-01-15 05:13:20 UTC",
+        "    valid until:  2027-01-16 09:00:00 UTC",
+        "    serial:       1",
+        f"    key id:       {DATA['keys']['netops.example']['key_id']}",
+        "    signature:    not checked, that takes the trust anchor of the namespace",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "lines"),
+    [
+        ("keepalive", ["KEEPALIVE, 8 octets"]),
+        ("end_of_rib", ["UPDATE, 11 octets", "  End-of-RIB"]),
+        (
+            "open",
+            [
+                "OPEN, 46 octets",
+                "  domain:       east.example",
+                "  role:         3, customer of the receiver",
+                "  hold time:    3 s",
+                "  boot id:      0001020304050607",
+                "  software:     'abr/0.1.0'",
+            ],
+        ),
+        (
+            "notification",
+            [
+                "NOTIFICATION, 28 octets",
+                "  code:         4",
+                "  subcode:      0",
+                "  text:         'hold timer expired'",
+            ],
+        ),
+        (
+            "withdraw",
+            [
+                "UPDATE, 39 octets",
+                "  withdrawn:    netops.example/change.apply",
+                "  capability:   none",
+            ],
+        ),
+    ],
+)
+def test_decode_prints_the_other_messages(abr, name, lines):
+    done = abr("decode", OCTETS[name].hex())
+    assert done.exit_code == 0, done.output
+    assert done.output.splitlines() == lines
+
+
+@pytest.mark.parametrize("argv", [("decode",), ("decode", "-")])
+def test_decode_reads_several_messages_from_standard_input(abr, argv):
+    text = f"{OCTETS['keepalive'].hex(' ')}\n{OCTETS['open'].hex()}\n"
+    done = abr(*argv, stdin=text)
+    assert done.exit_code == 0, done.output
+    assert re.findall(r"^\S+", done.output, re.M) == ["KEEPALIVE,", "OPEN,"]
+
+
+def test_decode_never_sends_control_characters_of_a_neighbor_to_the_terminal(abr):
+    evil = encode(Notification(6, 2, "\x1b[2Jgone\n  code: 0"))
+    done = abr("decode", evil.hex())
+    assert "\x1b" not in done.output
+    assert len(done.output.splitlines()) == 4
+
+
+def test_decode_shows_a_route_with_a_damaged_grant(abr):
+    done = abr("decode", encode(Update(route=replace(AT_NOC, grant=b"\x01"))).hex())
+    assert done.exit_code == 0
+    assert "  grant:        1 octets, malformed" in done.output.splitlines()
+
+
+@pytest.mark.parametrize(
+    ("octets", "says"),
+    [
+        ("", "no octets"),
+        ("41420", "hex"),
+        ("zz", "hex"),
+        ("4142", "header"),
+        ("4143010400080000", "1/1"),
+        ("41420104000800004142", "header"),
+        ("4142010200640000", "100"),
+        (OCTETS["update_hop_1"].hex().replace("8001002c", "8009002c"), "critical attribute 9"),
+    ],
+)
+def test_decode_says_in_one_line_what_is_wrong(abr, octets, says):
+    done = abr("decode", "-", stdin=octets)
+    assert done.exit_code == 1
+    last = done.output.splitlines()[-1]
+    assert last.startswith("error: ")
+    assert says in last
+    assert isinstance(done.exception, SystemExit)
 
 
 @pytest.mark.parametrize(
