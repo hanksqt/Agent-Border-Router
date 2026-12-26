@@ -946,7 +946,7 @@ gw.east.example. 60 IN SVCB 2 . alpn="http/1.1" port=8443  ipv4hint=203.0.113.6 
 | Forged DNS answer | TLS names | No session with that neighbor, which is a denial of service |
 | Flood of routes | `max_routes`, cheap checks first, one event loop turn after each update | One neighbor can still use a lot of CPU below that limit. There is no rate limit |
 | A neighbor guesses the name of a capability nobody announced to it | The export rules hold for requests too (3.19) | None known |
-| A client or domain asks for somebody else's task | Section 3.21, fail closed | A transit knows the ids of tasks that pass through it |
+| A client or domain asks for somebody else's task | Section 3.21, fail closed. Agents accept only the certificate of their own gateway | A transit knows the ids of tasks that pass through it |
 | Loops on the data plane while routes change | `ABRP-Via` | None known |
 | Request executed twice, or long after the client gave up | Retry rule, start limit, asking by context id (3.20) | A client that sends again without asking. An agent that was frozen itself can start what it had already received |
 | Transit gateway reads requests | Nothing | **Open.** Transits see plaintext, like a TLS terminating proxy. Choose who your providers are |
@@ -1405,7 +1405,7 @@ One YAML file, `/etc/abr/gateway.yaml`, checked with pydantic. Unknown keys are 
 | `event_log` | standard output | File for the event log |
 | `lab` | none | Switches of 4.16. Refused unless the environment variable `ABR_LAB=1` is set |
 
-Agents read `/etc/abr/agent.yaml` (name, address, port, certificate, file for the execution log). noc-ops reads `/etc/abr/client.yaml` (gateway name and port, certificate, CA). In Containerlab the event log is `/var/log/abr/events.jsonl`.
+Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name that may ask, all others get HTTP 403), `address`, `port` (9443), `tls` as above, and `executions`, the file for the execution log. noc-ops reads `/etc/abr/client.yaml` (gateway name and port, certificate, CA). In Containerlab the event log is `/var/log/abr/events.jsonl`.
 
 ### 4.12 Command line and admin API
 
@@ -1676,11 +1676,11 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.dataplane.cards` | `client_card(raw, capability, base_url) -> bytes` | 6 |
 | `abr.dataplane.errors` | `Code` (the table of 3.20 and the codes of A2A), `Failed(code, why, answer)`, `jsonrpc_error(id, code, why, **metadata)` | 6 |
 | `abr.dataplane.listeners` | `lan_app(forwarder)`, `wan_app(forwarder)`, `Listener(app, context)`: a uvicorn server that tells the app who the client is | 6 |
-| `abr.health` | `AgentMonitor(agent, on_up, on_down)` with `failed_now()` for refused connections | 6 |
+| `abr.health` | `AgentMonitor(url, wire, on_up, on_down)` with `run()`, `up`, `card`, and `failed_now(why)` for refused connections | 6 |
 | `abr.events` | `EventLog.write(ev, **fields)`, one JSON line each | 3 |
 | `abr.cli` | The typer app. Every phase adds its commands | 1 on |
 | `abr.config`, `abr.admin`, `abr.gateway` | Config models, admin API, wiring | 6 |
-| `abr.agent.server` | The lab agent on the A2A SDK, writes every message id it handled to a file | 6 |
+| `abr.agent.server` | `LabAgent(config)` with `run()` and `stop()`: the lab agent on the A2A SDK, writes every message id it handled to a file | 6 |
 | `abr.noc.client` | `connect(capability)`, `send(...)`, the name mapping transport of 4.10 | 6 |
 | `abr.noc.load` | Load generator with fixed send times (Section 7.6) | 7 |
 | `abr.discovery` | `find(domain) -> Endpoints(session, data, ttl)` | 7 |

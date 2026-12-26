@@ -12,6 +12,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
+from starlette.types import ASGIApp
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from abr.dataplane import cards
@@ -59,7 +60,7 @@ class _WithPeer(H11Protocol):
 class Listener(uvicorn.Server):
     """Serves one app with `serve([socket])`, until `should_exit` is set."""
 
-    def __init__(self, app: Starlette, context: ssl.SSLContext | None = None) -> None:
+    def __init__(self, app: ASGIApp, context: ssl.SSLContext | None = None) -> None:
         super().__init__(
             uvicorn.Config(
                 app,

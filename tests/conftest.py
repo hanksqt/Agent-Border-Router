@@ -1,11 +1,13 @@
 """Every test gets the marker of its folder, so `-m local` selects tests/local and nothing else."""
 
+import os
 from pathlib import Path
 
 import pytest
 from sessions import make_certificates
 
 TESTS = Path(__file__).parent
+os.environ["OTEL_INSTRUMENTATION_A2A_SDK_ENABLED"] = "false"  # the SDK warns about it otherwise
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
