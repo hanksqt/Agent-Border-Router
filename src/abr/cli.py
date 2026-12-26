@@ -473,6 +473,41 @@ def lab_heal(backend: WhichLab = "local") -> None:
         typer.echo(f"healthy after {lab.heal():.1f} s")
 
 
+@lab.command("scenario")
+def lab_scenario(
+    names: Annotated[
+        list[str] | None, typer.Argument(metavar="[ID]...", help="As in lab/scenarios.yaml.")
+    ] = None,
+    group: Annotated[
+        str | None, typer.Option(help="All scenarios of a group, or its limits for those named.")
+    ] = None,
+    repeat: Annotated[int, typer.Option(min=1, help="So many runs of each that count.")] = 1,
+    backend: WhichLab = "local",
+) -> None:
+    """Send requests, break something, and compare the result with the limits.
+
+    Writes a folder into runs/ for every run. Exit code 1 if a limit was missed.
+    """
+    import abr
+    from abr.config import load
+    from abr.lab import scenarios
+
+    with _the_lab(backend) as lab:
+        chosen = load(scenarios.FILE, scenarios.Scenarios).choose(names or [], group)
+        runner, failed = scenarios.Runner(lab, abr.RUNS), False
+        for number in range(1, repeat + 1):  # all of them, then all again
+            for name, scenario, lateness in chosen:
+                for record in runner.run(name, scenario, lateness, number):
+                    passed, text = scenarios.verdict(record)
+                    if record["problems"]:
+                        typer.echo(f"INFO {name}: {text}")
+                        text = "no run counts"
+                typer.echo(f"{'PASS' if passed else 'FAIL'} {name}: {text}")
+                failed |= not passed
+        if failed:
+            raise typer.Exit(1)
+
+
 # Files
 
 

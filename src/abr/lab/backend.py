@@ -44,6 +44,8 @@ class Backend(ABC):
     A role is a process with the name of its node: dns, agent-east, gw-east and so on.
     """
 
+    name: str
+
     def __init__(self, file: Path, run: Path) -> None:
         self.file, self.run = file, run.resolve()
         try:  # what runs now was made from this copy, and the file may have changed since
@@ -202,6 +204,8 @@ _children: dict[subprocess.Popen[bytes], str] = {}
 
 class LocalBackend(Backend):
     """Every role is a process on loopback addresses (Section 4.10)."""
+
+    name = "local"
 
     def __init__(self, file: Path, run: Path) -> None:
         super().__init__(file, run)

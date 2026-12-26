@@ -1,0 +1,352 @@
+"""How a run is measured (Section 7.6), on records written by hand. The fault comes at 1000 s."""
+
+import pytest
+import yaml
+from sessions import EAST, HUB, NOC, WEST
+
+from abr.config import load
+from abr.lab.scenarios import FILE, Scenarios, measure, problems, verdict
+
+APPLY, DIAG = "netops.example/change.apply", "netops.example/diag.path"
+T0, HEALED = 1000.0, 1009.0
+UNKNOWN = "OUTCOME_UNKNOWN"
+
+
+def request(sent, seconds=0.03, error=None, by="agent-east", **more):
+    ids = {"message": f"m-{sent}", "context": f"c-{sent}", "task": f"t-{sent}"}
+    outcome = {"by": None if error else by, "error": error, "why": error and "because"}
+    return {"planned": sent, "sent": sent, "seconds": seconds} | ids | outcome | more
+
+
+def execution(sent, agent="agent-east", after=0.01):
+    return {"t": sent + after, "agent": agent, "message": f"m-{sent}", "capability": APPLY}
+
+
+def event(t, ev, domain=NOC, **fields):
+    return {"t": t, "ev": ev, "domain": domain, **fields}
+
+
+def measured(requests=(), events=(), executions=(), capability=APPLY):
+    return measure(capability, T0, HEALED, requests, events, executions)
+
+
+# reroute: until the first good answer after the last bad one
+
+
+def test_nothing_failed():
+    lines = [request(999.95), request(1000.03, 0.05), request(1000.08, 0.01)]
+    found = measured(lines)
+    assert (found["requests"], found["failed"], found["errors"], found["unknown"]) == (3, 0, {}, 0)
+    assert found["reroute"] == pytest.approx(0.08)  # of the first one after the fault, not 0.09
+
+
+def test_some_failed():
+    lines = [
+        request(999.99, 1.1, UNKNOWN),
+        request(1000.04, 0.9, UNKNOWN),
+        request(1000.09, 0.01, "NO_ROUTE"),
+        request(1000.14, 0.04, by="agent-west"),
+        request(1000.19, by="agent-west"),
+    ]
+    for order in (lines, lines[::-1]):  # the file has them in the order of their answers
+        found = measured(order)
+        assert found["reroute"] == pytest.approx(0.18)
+        assert (found["failed"], found["unknown"]) == (3, 2)
+        assert found["errors"] == {UNKNOWN: 2, "NO_ROUTE": 1}
+        assert found["by"] == {"agent-west": 2}
+
+
+def test_only_one_under_way_failed():
+    lines = [request(999.99, 0.02, UNKNOWN), request(1000.04, 0.03)]
+    assert measured(lines)["reroute"] == pytest.approx(0.07)
+
+
+def test_a_second_outage_counts_too():
+    lines = [request(1000.04), request(1005, 0.01, "NO_ROUTE"), request(1005.05, 0.02)]
+    assert measured(lines)["reroute"] == pytest.approx(5.07)
+
+
+def test_it_never_worked_again():
+    assert measured([request(999.9), request(1000.04, 1, UNKNOWN)])["reroute"] is None
+
+
+# control_reroute and path: when gw-noc had its last new route
+
+
+def changed(t, path, domain=NOC, capability=APPLY):
+    return event(t, "best_changed", domain, capability=capability, via=HUB, path=path)
+
+
+def test_when_the_routes_were_settled():
+    events = [
+        changed(999.0, [EAST]),
+        changed(1000.2, [EAST, HUB]),  # still over the dead one
+        changed(1000.4, [WEST, HUB]),
+        changed(1000.5, [WEST], domain=HUB),
+        changed(1000.6, [HUB], capability=DIAG),
+        changed(1009.5, [EAST]),  # healed
+    ]
+    found = measured(events=events)
+    assert found["control_reroute"] == pytest.approx(0.4)
+    assert found["path"] == "hub west"
+    for nothing in ([], events[:1], events[-1:]):
+        found = measured(events=nothing)
+        assert (found["control_reroute"], found["path"]) == (None, None)
+
+
+def test_the_last_route_is_gone():
+    gone = event(1001, "best_changed", capability=APPLY, via=None, path=[])
+    assert measured(events=[gone])["path"] == ""
+
+
+# What the agents say
+
+
+def test_a_message_that_was_done_twice():
+    twice = [execution(1), execution(1, "agent-west", after=2), execution(2), execution(3)]
+    again = [execution(3), execution(3)]  # three times is one message, too
+    assert measured(executions=twice)["twice"] == 1
+    assert measured(executions=twice + again)["twice"] == 2
+
+
+def test_a_message_that_was_begun_too_late():
+    """The start limit of 10 s and one more for clocks that differ."""
+    lines = [request(1000), request(1001), request(1002)]
+    begun = [execution(1000, after=11), execution(1001, after=11.1), execution(1002, after=26)]
+    unknown = [execution(5, after=100)]  # nobody knows when that one was sent
+    assert measured(lines, executions=begun + unknown)["late"] == 2
+
+
+def test_requests_that_a_gateway_asked_again():
+    events = [event(1000 + n, "asked_again", capability=DIAG, first=HUB, then=WEST) for n in (0, 1)]
+    failed = event(1000, "request_failed", capability=DIAG, reason=UNKNOWN, via=HUB)
+    assert measured(events=[*events, failed])["asked_again"] == 2
+
+
+def test_the_second_message_of_a_task():
+    lines = [
+        request(998, by=None, task="before"),
+        request(999, task="before"),  # both before the fault
+        request(999.1, by=None, task="over"),
+        request(1001.1, by="agent-east", task="over"),
+        request(999.2, by=None, task="lost"),
+        request(1001.2, error="TASK_OWNER_UNREACHABLE", task="lost"),
+        request(1000.1, by=None, task="after"),
+        request(1002.1, by="agent-west", task="after"),  # both after it
+    ]
+    assert measured(lines)["followed"] == {"agent-east": 1}
+
+
+def test_a_task_that_moved_to_another_agent():
+    lines = [request(sent, task=f"task {sent % 10}") for sent in (991, 1001, 992, 1002)]
+    done = [execution(991), execution(1001), execution(992), execution(1002, "agent-west")]
+    assert measured(lines, executions=done)["moved"] == 1
+
+
+def test_requests_without_a_task_are_not_one_task():
+    """Nobody has told the client which task became of an unknown outcome."""
+    lines = [request(sent, error=UNKNOWN, task=None) for sent in (1000, 1001)]
+    done = [execution(1000), execution(1001, "agent-west")]
+    assert measured(lines, executions=done)["moved"] == 0
+
+
+# Which runs do not count
+
+
+def judged(requests=(), events=(), *, drops=(), lateness=0.02):
+    return problems(T0, HEALED, requests, events, drops, lateness)
+
+
+def test_a_good_run():
+    assert judged([request(999.9), request(1000.1, 1, UNKNOWN)]) == []
+
+
+@pytest.mark.parametrize("off", [0.021, -0.021])
+def test_a_message_that_was_not_sent_on_time(off):
+    lines = [request(999.9), request(999.95, planned=999.95 - off), request(1000)]
+    [problem] = judged(lines)
+    assert problem == "1 of 3 messages were not sent on time, the worst one 21 ms off"
+    [problem] = judged([*lines, request(1001, planned=1001 - 3 * off)])
+    assert problem == "2 of 4 messages were not sent on time, the worst one 63 ms off"
+    assert judged(lines, lateness=0.03) == []
+
+
+def test_an_error_before_the_fault():
+    [problem] = judged([request(999.9, 0.05, "NO_ROUTE")])
+    assert problem == "1 messages failed before the fault"
+    assert judged([request(999.99, 0.05, UNKNOWN)]) == []  # it was under way
+
+
+def test_sessions_that_may_end():
+    def down(t, domain, neighbor):
+        return event(t, "session_down", domain, neighbor=neighbor, why="silence")
+
+    drops = [(NOC, EAST)]
+    after = [down(1001, NOC, EAST), down(1001, EAST, NOC)]
+    assert judged(events=after, drops=drops) == []
+    assert judged(events=after) == ["the session of east.example with noc.example ended"]
+    before = [down(999, EAST, NOC)]
+    assert judged(events=before, drops=drops) == [
+        "the session of east.example with noc.example ended"
+    ]
+    assert judged(events=[down(1001, HUB, EAST)], drops=drops) == [
+        "the session of east.example with hub.example ended"
+    ]
+    assert judged(events=[down(1009.5, HUB, WEST)]) == []  # that was the healing
+
+
+# Limits
+
+
+def record(metrics, at_most=None, at_least=None, path=None):
+    """What a run.json says about its result."""
+    found = measured([request(999.9)] * 240) | metrics
+    return {
+        "metrics": found,
+        "problems": [],
+        "path": path,
+        "at_most": at_most or {},
+        "at_least": at_least or {},
+    }
+
+
+def test_within_the_limits():
+    limits = {"at_most": {"failed": 2, "reroute": 0.5}, "at_least": {"followed.agent-east": 1}}
+    metrics = {"failed": 2, "reroute": 0.5, "followed": {"agent-east": 1}, "path": "hub west"}
+    assert verdict(record(metrics, **limits, path="hub west"))[0]
+    assert verdict(record(metrics, **limits))[0]  # it does not say which path
+
+
+@pytest.mark.parametrize(
+    ("metrics", "limits", "why"),
+    [
+        ({"failed": 3}, {"at_most": {"failed": 2}}, "failed is 3, the limit is 2"),
+        ({"reroute": 0.51}, {"at_most": {"reroute": 0.5}}, "reroute is 0.51, the limit is 0.5"),
+        ({"reroute": None}, {"at_most": {"reroute": 3}}, "reroute is None, the limit is 3"),
+        ({"unknown": 0}, {"at_least": {"unknown": 1}}, "unknown is 0, but at least 1 has to be"),
+        (
+            {"followed": {"agent-west": 9}},
+            {"at_least": {"followed.agent-east": 1}},
+            "followed.agent-east is 0, but at least 1 has to be",
+        ),
+        ({"path": "east"}, {"path": "hub west"}, "the path is east and not hub west"),
+        ({"path": None}, {"path": "hub west"}, "the path did not change to hub west"),
+    ],
+)
+def test_beyond_the_limits(metrics, limits, why):
+    passed, text = verdict(record(metrics, **limits))
+    assert (passed, text.split("; ")[-1]) == (False, why)
+
+
+def test_a_run_that_does_not_count_is_never_a_success():
+    one = record({"failed": 0}, {"failed": 0}) | {"problems": ["it rained", "it snowed"]}
+    assert verdict(one) == (False, "does not count: it rained, it snowed")
+
+
+@pytest.mark.parametrize(
+    ("metrics", "limits", "text"),
+    [
+        (
+            {"failed": 0, "reroute": 0.104},
+            {"at_most": {"failed": 2, "reroute": 0.5}},
+            "0 of 240 failed (limit 2), reroute 0.10 s (limit 0.5)",
+        ),
+        (
+            {"unknown": 21, "failed": 21, "reroute": 1.149},
+            {"at_most": {"reroute": 3}, "at_least": {"unknown": 1}},
+            "21 outcome unknown, reroute 1.15 s (limit 3)",
+        ),
+        ({"failed": 0}, {"at_most": {"failed": 0}}, "0 of 240 failed"),
+        (
+            {"failed": 0, "asked_again": 10},
+            {"at_most": {"failed": 0}, "at_least": {"asked_again": 1}},
+            "0 of 240 failed, 10 asked again",
+        ),
+        (
+            {"followed": {"agent-east": 20}, "path": "hub east"},
+            {"at_least": {"followed.agent-east": 1}, "path": "hub east"},
+            "follow-up answered by agent-east over hub east",
+        ),
+    ],
+)
+def test_the_words_for_a_run(metrics, limits, text):
+    """As in the check of Phase 7."""
+    assert verdict(record(metrics, **limits)) == (True, text)
+
+
+# lab/scenarios.yaml
+
+
+@pytest.fixture(scope="module")
+def book():
+    return load(FILE, Scenarios)
+
+
+def test_the_limits_of_section_8_1(book):
+    chosen = {name: one for name, one, _ in book.choose(list(book.scenarios), None)}
+    limits = {name: one.at_most for name, one in chosen.items()}
+    safe = {"late": 0}
+    once = safe | {"twice": 0, "moved": 0}
+    assert limits == {
+        "F1": {"failed": 2, "reroute": 0.5} | once,
+        "F2": {"reroute": 3} | once,
+        "F3": {"failed": 2, "reroute": 0.5} | once,
+        "F4": {"reroute": 3} | once,
+        "F6": {"failed": 0} | once,
+        "F7": {"failed": 0} | safe,  # whoever may ask again may also get it done twice
+        "F8": once,
+    }
+    assert all(one.rate * one.seconds == 240 for name, one in chosen.items() if name != "F8")
+    assert [name for name, one in chosen.items() if one.safe] == ["F7"]
+
+
+def test_a_group_has_its_own_limits(book):
+    chosen = book.choose([], "ci")
+    assert [name for name, _, _ in chosen] == ["F1", "F2", "F3", "F4", "F6", "F7", "F8"]
+    assert {lateness for _, _, lateness in chosen} == {0.5}
+    [(_, strict, lateness)] = book.choose(["F1"], None)
+    assert lateness == 0.02
+    [(_, loose, lateness)] = book.choose(["F1"], "ci")
+    assert lateness == 0.5
+    assert (
+        loose
+        == chosen[0][1]
+        == strict.model_copy(update={"at_most": strict.at_most | {"reroute": 3}})
+    )
+
+
+@pytest.mark.parametrize(
+    ("names", "group", "why"),
+    [
+        (["F9"], None, "there is no scenario F9, only F1, F2"),
+        ([], "all", "there is no group all, only ci"),
+        ([], None, "name scenarios or a group"),
+    ],
+)
+def test_a_scenario_that_does_not_exist(book, names, group, why):
+    with pytest.raises(ValueError, match=why):
+        book.choose(names, group)
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        (lambda tree: tree["scenarios"]["F1"]["at_most"].update(fialed=1), "no metric is fialed"),
+        (lambda tree: tree["scenarios"]["F2"]["at_least"].update({"bye.x": 1}), "no metric is bye"),
+        (lambda tree: tree["scenarios"]["F2"]["at_least"].update(by=1), "no metric is by"),
+        (lambda tree: tree["scenarios"]["F2"]["at_least"].update({"failed.x": 1}), "no metric is"),
+        (lambda tree: tree["groups"]["ci"]["scenarios"].append("F9"), "no scenario is F9"),
+        (lambda tree: tree["groups"]["ci"]["at_most"].update(F9={}), "no scenario is F9"),
+        (
+            lambda tree: tree["groups"]["ci"]["at_most"].update(F1={"rerout": 3}),
+            "no metric is rerout",
+        ),
+        (lambda tree: tree["scenarios"]["F1"].update(fault_after=12), "fault_after"),
+    ],
+)
+def test_a_wrong_scenario_file(tmp_path, change, why):
+    tree = yaml.safe_load(FILE.read_text())
+    change(tree)
+    (tmp_path / "scenarios.yaml").write_text(yaml.safe_dump(tree))
+    with pytest.raises(ValueError, match=why):
+        load(tmp_path / "scenarios.yaml", Scenarios)

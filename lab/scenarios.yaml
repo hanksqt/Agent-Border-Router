@@ -1,0 +1,63 @@
+# What is broken, how it is measured, and what has to come out (Sections 7.6, 7.7 and 8.1).
+# Every run sends requests at fixed times, and the fault comes 3 s after the first one.
+#
+# path:  how gw-noc reaches the capability in the end, nearest domain first
+# drops: sessions that this fault ends. If any other session ends, the run does not count
+# safe:  the capability may be done twice. For all others that is a limit of 0 without a word here
+
+scenarios:
+  F1:
+    title: Agent killed
+    fault: F1
+    path: hub west
+    at_most: {failed: 2, reroute: 0.5}
+  F2:
+    title: Agent frozen
+    fault: F2
+    path: hub west
+    at_most: {reroute: 3}
+    at_least: {unknown: 1}
+  F3:
+    title: Gateway killed
+    fault: F3
+    path: hub west
+    drops: [[noc.example, east.example], [hub.example, east.example]]
+    at_most: {failed: 2, reroute: 0.5}
+  F4:
+    title: Gateway frozen
+    fault: F4
+    path: hub west
+    drops: [[noc.example, east.example], [hub.example, east.example]]
+    at_most: {reroute: 3}
+    at_least: {unknown: 1}
+  F6:
+    title: Drain, then stop the agent
+    fault: F6
+    work: 0.5
+    path: hub west
+    at_most: {failed: 0}
+  F7:
+    title: Agent of a safe capability killed
+    fault: F7
+    capability: netops.example/diag.path
+    safe: true
+    work: 0.5
+    path: hub west
+    at_most: {failed: 0}
+    at_least: {asked_again: 1}
+  F8:
+    title: Another path between two messages of a task
+    fault: F8
+    rate: 10
+    seconds: 6
+    pause: 2
+    path: hub east
+    drops: [[noc.example, east.example]]
+    at_least: {followed.agent-east: 1}
+
+groups:
+  ci:
+    scenarios: [F1, F2, F3, F4, F6, F7, F8]
+    # Shared runners stall now and then. They prove that it works, and never how fast
+    lateness: 0.5
+    at_most: {F1: {reroute: 3}, F2: {reroute: 6}, F3: {reroute: 3}, F4: {reroute: 6}}

@@ -1435,7 +1435,7 @@ Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name 
 | `abr lab up`, `abr lab down` | With `--backend local` or `--backend clab`. `up` starts only what does not run, makes a lab first if there is none, and returns when the lab is healthy: every session of 4.5 is established and gw-noc has exactly the four routes |
 | `abr lab status` | Every role, and what is wrong with sessions and routes. Exit code 2 if the lab is not healthy |
 | `abr lab fault ID`, `abr lab heal` | Section 4.15 |
-| `abr lab scenario ID...` | Runs scenarios and writes run records |
+| `abr lab scenario ID...` | Runs scenarios of `lab/scenarios.yaml`, writes run records (4.13) and prints `PASS` or `FAIL` with the numbers. `--group` takes all scenarios of a group, with its limits. `--repeat N` gives N runs of each that count. Exit code 1 if a limit was missed |
 | `abr attack KIND` | Section 4.16, only with `ABR_LAB=1` |
 | `abr noc send CAPABILITY TEXT`, `abr noc ticket TEXT` | The client side: one request, a ticket. Every request gets its own context id, which is printed first. Exit code 1 means that it was not done, and 3 that nobody can say |
 | `abr noc load CAPABILITY` | Requests at fixed times: `--rate` 20 per second, `--seconds` 12, `--work` 0.02 seconds each. With `--pause S` every task gets a second message S seconds after the first. Prints a line of `requests.jsonl` (4.13) for each message when its outcome is known |
@@ -1485,7 +1485,7 @@ A scenario run writes `runs/<UTC time>-<backend>-<scenario>-<n>/`:
 
 | File | Content |
 |---|---|
-| `run.json` | Scenario, backend, parameters, commit, machine facts, `t0`, all metrics of 7.6 |
+| `run.json` | Scenario, backend, parameters, commit, machine facts, `start`, `t0`, `healed`, all metrics of 7.6, the limits that applied, and `problems`: why this run does not count |
 | `requests.jsonl` | One line per message: `planned` and `sent` (when), `seconds` (how long), `message`, `context` and `task` (ids), `by` (who did it), `error` and `why`. `error` is a name from 3.20, or what httpx or the SDK calls it |
 | `events.jsonl` | The logs of all gateways, merged by time |
 | `executions.jsonl` | One line per message id that an agent worked on, written by the agents |
@@ -1708,7 +1708,8 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.lab.backend` | `Backend(file, run)`, what both labs can do: `up() -> seconds`, `down()`, `start(role)`, `signal(role, number)`, `states()`, `missing() -> what is wrong`, `fault(id) -> t0`, `heal() -> seconds`, `admin(domain, method, path, **body)`, `noc(*argv) -> command line`, `collect(folder, start)`. A role has the name of its node. `LocalBackend` | 7 |
 | `abr.lab.clab` | `ClabBackend` | 8 |
 | `abr.lab.attacks` | Section 4.16 | 9 |
-| `abr.lab.scenarios`, `abr.lab.report` | Runner, metrics, `REPORT.md` | 7, 10 |
+| `abr.lab.scenarios` | `measure(...)`, `problems(...)` and `verdict(record)`, which need nothing but the records of a run, the model of `scenarios.yaml`, and `Runner(backend, runs)` with `run(name, scenario, lateness, number)` | 7 |
+| `abr.lab.report` | `REPORT.md` | 10 |
 | `abr.noc.brain` | `ScriptedBrain`, `ClaudeBrain`, both with `choose(ticket, choices) -> str` | 11 |
 | `abr.checks` | `report.py` and one module per phase, `p0.py` to `p13.py` | 0 on |
 
@@ -2140,7 +2141,7 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
    2. Discovery (3.23) with dnspython's asyncio resolver, `configure=False`, own source address, 2 s limit. Private SVCB parameters arrive as raw bytes in a `value` field, so compare bytes.
    3. `LocalBackend`: CoreDNS, 4 agents, 5 gateways as child processes with logs under `run/local/`. `up` waits until all 12 session ends are established and gw-noc has the four routes of Section 4.5.
    4. The load generator (Section 7.6): fixed send times, one message id per request, one result line each.
-   5. The scenario runner: start the load, inject the fault at `t0`, wait, collect, compute the metrics, compare with the target in `scenarios.yaml`, heal, wait until the lab is healthy again.
+   5. The scenario runner: start the load, inject the fault at `t0`, wait until the load ends, heal, wait until the lab is healthy again, collect, compute the metrics, compare with the target in `scenarios.yaml`. Collect last: a frozen agent does what it had received only after the healing.
    6. Scenarios F1 to F4 and F6 to F8 in the group `ci`. Phases 9 and 10 add the attacks and D1, D2 to it (Section 7.7).
    7. The CI job `local-lab`. It sets `DOCKER_HOST` to a socket that does not exist, so any use of Docker fails loudly.
 5. **Watch out for:**
@@ -2535,14 +2536,17 @@ There is no second ABRP implementation to test against. Say so in the README. Th
 1. **Load.** `abr noc load` sends requests at fixed times, 20 per second for 12 s, with the A2A SDK client. The fault comes 3 s after the first request. Each request has its own message id.
 2. **`failed`.** Requests that ended with an error, by error name.
 3. **`reroute`.** From `t0` until the answer of the first request that was sent after the last failed one. If nothing failed, the first answer to a request sent after `t0`. Resolution is one request interval, 50 ms.
-4. **`unknown`.** Requests that ended with `OUTCOME_UNKNOWN`. Expected about request rate times task duration when a process is killed.
+4. **`unknown`.** Requests that ended with `OUTCOME_UNKNOWN`. Expected about request rate times task duration when a process is killed. When it is frozen, only requests on connections that were open already can end like that. A new connection never finishes its TLS handshake, so nothing was sent and the request may take another way.
 5. **`twice`.** Message ids that appear more than once in all agents' execution logs together. This is the only proof against double execution, because client and gateways can both be wrong.
 6. **`settled`, `late`.** Unknown outcomes for which asking gave a final answer. Requests that an agent started more than the start limit plus 1 s after they were sent, from the same execution logs.
 7. **`answered by rogue`, `seen by rogue`.** The answer text names the agent. gw-rogue counts requests on its WAN listener.
-8. **`control_reroute`.** From `t0` to gw-noc's `best_changed` event. All containers share the host's clock, so times can be compared.
+8. **`control_reroute`, `path`.** From `t0` to gw-noc's last `best_changed` event for this capability before the healing, and the path in it, nearest domain first. All containers share the host's clock, so times can be compared. A fault scenario names the path that has to come out. Otherwise a fault that does nothing would look like a success.
 9. **Idle detection.** The same faults without any load, measured with `control_reroute`. Live requests speed up detection, so both numbers belong in the report.
 10. Every scenario runs 5 times. The report shows median, lowest and highest, never only the best run.
-11. A run is invalid and repeated if the lab was not healthy before `t0`, if a request was sent more than 20 ms late, or if a session dropped that the scenario did not touch.
+11. A run is invalid and repeated, at most twice, if the lab was not healthy before `t0`, if a request failed before it, if one was sent more than 20 ms too late or too early, or if a session dropped that the scenario does not touch.
+12. **`by`, `asked_again`.** Who answered, and how many requests a gateway sent once more after an unknown outcome.
+13. **`followed`, `moved`.** For tasks with two messages: who answered the second one if the fault came between them, and the tasks that two different agents worked on, from the execution logs.
+14. `twice` and `moved` have the limit 0 in every scenario whose capability is not safe, `late` in all of them.
 
 ### 7.7 Fault scenarios
 

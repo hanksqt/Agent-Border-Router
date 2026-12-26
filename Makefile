@@ -2,7 +2,7 @@ UV ?= uv
 
 .DEFAULT_GOAL := help
 .PHONY: help setup tools tools-coredns tools-tla tools-tck lint test test-dissector tla tla-full \
-	planted-bugs lab-gen local-up local-down clean check-all
+	planted-bugs lab-gen local-up local-down scenarios clean check-all
 
 help: ## show this list
 	@grep -hE '^[a-zA-Z0-9%-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 18
@@ -40,6 +40,12 @@ local-up: ## the lab as plain processes on loopback addresses, no Docker and no 
 
 local-down: ## stop it
 	@$(UV) run abr lab down --backend local
+
+BACKEND ?= local
+GROUP ?= ci
+N ?= 1
+scenarios: ## break the lab under load and measure, for example BACKEND=local GROUP=ci N=1
+	@$(UV) run abr lab scenario --backend $(BACKEND) --group $(GROUP) --repeat $(N)
 
 planted-bugs: ## 8 bugs, each in its own copy of the core: do the tests find them?
 	@$(UV) run python scripts/planted-bugs.py
