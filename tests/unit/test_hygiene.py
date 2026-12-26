@@ -3,9 +3,12 @@
 import ast
 import re
 import subprocess
+import tomllib
 from pathlib import Path, PurePath
 
 import pytest
+
+from abr import VERSION
 
 ROOT = Path(__file__).parents[2]
 FOLDERS = {".claude", ".secrets", "build", "run", "runs", "vendor"}
@@ -65,3 +68,9 @@ def test_the_core_and_the_state_machine_know_no_sockets_and_no_clock(file):
         elif isinstance(node, ast.ImportFrom):
             imported.add(node.module.partition(".")[0])
     assert imported & {"asyncio", "socket", "ssl", "time", "datetime", "httpx", "uvicorn"} == set()
+
+
+def test_a_gateway_names_the_version_of_the_package():
+    """It cannot ask the package itself: in the containers only the source code is there."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    assert VERSION == project["version"]

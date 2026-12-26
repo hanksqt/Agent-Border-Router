@@ -12,10 +12,10 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from functools import partial
 from hashlib import sha256
-from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from abr import VERSION
 from abr import config as configs
 from abr.admin import admin_app, listen
 from abr.config import GatewayConfig, load
@@ -215,7 +215,7 @@ class Gateway:
             neighbor=neighbor.domain,
             role=neighbor.policy.role,
             boot_id=self._boot_id,
-            software=f"abr/{version('agent-border-router')}",
+            software=f"abr/{VERSION}",
             hold_time=self.config.hold_time,
             max_routes=neighbor.max_routes,
         )

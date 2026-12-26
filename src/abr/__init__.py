@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+VERSION = "0.1.0"  # as in pyproject.toml
 ROOT = Path(__file__).resolve().parents[2]
 RUNS = ROOT / "runs"
 

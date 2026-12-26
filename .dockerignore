@@ -1,0 +1,5 @@
+# Nothing gets into the build but these, and never .secrets/ or run/
+*
+!pyproject.toml
+!uv.lock
+!vendor/coredns
