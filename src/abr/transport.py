@@ -11,7 +11,7 @@ KEEP = 20.0  # seconds an idle connection stays open. MUST be less than the serv
 
 
 class ByAddress(httpx.AsyncBaseTransport):
-    """Reaches the host in a URL at an address we were told. No DNS lookup and no proxy.
+    """Reaches the host in a URL at the address and port we were told. No DNS and no proxy.
 
     httpx keeps connections by address, so each name has connections of its own. Otherwise one that
     was checked for a name would also carry requests for another name at the same address.
@@ -19,7 +19,7 @@ class ByAddress(httpx.AsyncBaseTransport):
 
     def __init__(
         self,
-        find: Callable[[str], str | None],
+        find: Callable[[str], tuple[str, int] | None],
         context: ssl.SSLContext,  # for this transport only, httpx sets its ALPN
         source: str | None = None,
     ) -> None:
@@ -30,8 +30,8 @@ class ByAddress(httpx.AsyncBaseTransport):
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         name = request.url.host
-        address = self.find(name)
-        if address is None:
+        place = self.find(name)
+        if place is None:
             raise httpx.ConnectError(f"no address for {name}")
         if name not in self._pools:
             self._pools[name] = httpx.AsyncHTTPTransport(
@@ -43,7 +43,7 @@ class ByAddress(httpx.AsyncBaseTransport):
         return await self._pools[name].handle_async_request(
             httpx.Request(
                 request.method,
-                request.url.copy_with(host=address),
+                request.url.copy_with(host=place[0], port=place[1]),
                 headers=request.headers,  # they already say Host: name
                 stream=request.stream,
                 extensions={**request.extensions, "sni_hostname": name},

@@ -95,10 +95,16 @@ def says(*answers):
     return answer
 
 
-def transport(folder, domain, names, ca="ca"):
-    """What the gateway of a domain uses to reach others: names maps a name to a domain."""
+def place(name):
+    """Where gw.<domain> or agent.<domain> is in the tests."""
+    kind, _, domain = name.partition(".")
+    return address(domain), GATEWAY if kind == "gw" else AGENT
+
+
+def transport(folder, domain, find=place, ca="ca"):
+    """What the gateway of a domain uses to reach others."""
     return ByAddress(
-        {name: address(owner) for name, owner in names.items()}.get,
+        find,
         context(client_context, folder, domain, "http/1.1", ca),
         address(domain),
     )

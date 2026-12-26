@@ -26,6 +26,10 @@ class NotSent(Exception):
     """No octet of the request left this host."""
 
 
+class Gone(NotSent):
+    """The target was declared down before. No connection failed."""
+
+
 class TooLate(Exception):
     """The start limit had passed, so no octet of the request left this host."""
 
@@ -49,6 +53,7 @@ class Exchange:
     def begin(self, response: httpx.Response) -> None:
         self.status = response.status_code
         self.headers = response.headers
+        self.headers.encoding = "latin-1"  # any octets, and they can be written again
         self._response = response
         self._body = response.aiter_raw()
 
@@ -106,7 +111,9 @@ class Exchange:
                 return await step
         except (httpx.RequestError, OSError) as error:  # OSError includes TimeoutError, SSLError
             why = "declared down" if self._gone else f"{type(error).__name__}: {error}"
-            raise (Lost if self.sent else NotSent)(why) from error
+            if self.sent:
+                raise Lost(why) from error
+            raise (Gone if self._gone else NotSent)(why) from error
         finally:
             self._scope = None
 
@@ -128,7 +135,7 @@ class Wire:
         self,
         method: str,
         url: str,
-        headers: Sequence[tuple[str, str]],
+        headers: Sequence[tuple[bytes, bytes]],
         content: bytes = b"",
         start_by: int | None = None,  # milliseconds since 1970
     ) -> Exchange:

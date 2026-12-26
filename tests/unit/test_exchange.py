@@ -6,15 +6,15 @@ import weakref
 from collections import Counter
 
 import pytest
-from hops import STREAM, STREAM_END, Hop, chunk, http, says, transport
+from hops import STREAM, STREAM_END, Hop, chunk, http, place, says, transport
 from sessions import EAST, NOC, WEST, address, context, until
 
 from abr.dataplane import exchange as module
-from abr.dataplane.exchange import Lost, NotSent, TooLate, Wire
+from abr.dataplane.exchange import Gone, Lost, NotSent, TooLate, Wire
 from abr.pki import server_context
 
 HOST = "gw.east.example"
-URL = f"https://{HOST}:8443/fwd/netops.example/change"
+URL = f"https://{HOST}/fwd/netops.example/change"
 EVENTS = [
     b"data: 1\r\n\r\n",
     b": ping\n\n",
@@ -30,8 +30,8 @@ async def connect(certificates):
     """What gw-noc uses to reach others. Closes every connection at the end."""
     made = []
 
-    def make(names, **options):
-        made.append(transport(certificates, NOC, names, **options))
+    def make(find=place, **options):
+        made.append(transport(certificates, NOC, find, **options))
         return made[-1]
 
     yield make
@@ -41,7 +41,7 @@ async def connect(certificates):
 
 @pytest.fixture
 def wire(connect):
-    return Wire(connect({HOST: EAST, "gw.west.example": EAST}))
+    return Wire(connect())
 
 
 async def silent(asked, writer):
@@ -79,11 +79,12 @@ async def test_the_next_hop_gets_these_headers_and_no_others(certificates, wire)
         assert await exchange.read() == b'{"id": 1}'
     [asked] = east.asked
     assert (asked.method, asked.path, asked.body) == ("POST", "/fwd/netops.example/change", b"body")
-    assert asked.headers == {"host": f"{HOST}:8443", "accept": "a/b", "content-length": "4"}
+    assert asked.headers == {"host": HOST, "accept": "a/b", "content-length": "4"}
     assert east.connections == [address(NOC)]  # our own address, so a link can be cut by address
 
 
-async def test_connections_are_used_again_but_only_for_the_same_name(certificates, wire):
+async def test_connections_are_used_again_but_only_for_the_same_name(certificates, connect):
+    wire = Wire(connect(lambda name: place(HOST)))
     async with Hop(certificates, EAST, says(http())) as east:
         for _ in range(3):
             await (await wire.send("GET", URL, {})).read()
@@ -110,9 +111,9 @@ async def test_an_idle_connection_is_given_up_before_the_server_does_it(
         assert len(east.connections) == 2
 
 
-async def test_a_name_without_an_address(wire):
+async def test_a_name_without_an_address(connect):
     with pytest.raises(NotSent, match="no address"):
-        await wire.send("POST", "https://gw.rogue.example:8443/", {}, b"body")
+        await Wire(connect(lambda name: None)).send("POST", URL, {}, b"body")
 
 
 async def test_a_handshake_that_never_ends(wire, monkeypatch):
@@ -133,7 +134,7 @@ async def test_a_server_of_another_ca(certificates, wire):
 
 async def test_a_server_that_does_not_know_our_ca(certificates, connect):
     """In TLS 1.3 the client learns this only after it has sent its request."""
-    stranger = Wire(connect({HOST: EAST}, ca="other"))
+    stranger = Wire(connect(ca="other"))
     async with Hop(certificates, EAST, says(http())) as east:
         with pytest.raises(Lost):
             await stranger.send("POST", URL, {}, b"body")
@@ -197,7 +198,7 @@ async def test_an_answer_can_have_10_mib_and_not_one_octet_more(certificates, wi
 
 async def test_after_the_start_limit_nothing_is_sent(certificates, connect):
     now = 1000.0
-    wire = Wire(connect({HOST: EAST}), clock=lambda: now)
+    wire = Wire(connect(), clock=lambda: now)
     async with Hop(certificates, EAST, says(http())) as east:
         await (await wire.send("POST", URL, {}, b"1", start_by=1_000_000)).read()
         for limit in (999_999, 0):  # over the open connection, then over a new one
@@ -210,7 +211,7 @@ async def test_after_the_start_limit_nothing_is_sent(certificates, connect):
 async def test_the_clock_is_read_after_the_handshake(certificates, connect):
     """A handshake can take a second, and the time can run out in it."""
     times = iter([1000.002])
-    wire = Wire(connect({HOST: EAST}), clock=lambda: next(times))
+    wire = Wire(connect(), clock=lambda: next(times))
     async with Hop(certificates, EAST, says(http())) as east:
         with pytest.raises(TooLate):
             await wire.send("POST", URL, {}, b"body", start_by=1_000_001)
@@ -227,7 +228,7 @@ async def test_the_target_is_declared_down_before_anything_was_sent(wire):
         for _ in range(4):  # more than one can say so
             wire.gone(HOST)
             await asyncio.sleep(0)
-        with pytest.raises(NotSent, match="declared down"):
+        with pytest.raises(Gone):  # no connection failed, so nobody has to be blocked
             await asyncio.wait_for(waiting, 0.1)
 
 
@@ -356,14 +357,14 @@ async def test_not_sent_is_never_a_lie(certificates, connect):
         return await (await wire.send("POST", URL, {}, body)).read()
 
     async def one(number, east):
-        wire = Wire(connect({HOST: EAST}))
+        wire = Wire(connect())
         task = asyncio.create_task(ask(wire, str(number).encode()))
         await asyncio.sleep(rng.random() * 0.03)
         wire.gone(HOST)
         try:
             await task
         except (NotSent, Lost) as error:
-            ends[type(error)] += 1
+            ends[NotSent if isinstance(error, NotSent) else Lost] += 1
             await asyncio.sleep(0.01)
             seen = str(number).encode() in [asked.body for asked in east.asked]
             assert not (seen and isinstance(error, NotSent))
@@ -394,14 +395,12 @@ async def test_no_request_waits_in_a_queue(certificates, wire, monkeypatch):
 
 
 async def test_the_address_of_a_name_can_change(certificates, connect):
-    places = {HOST: EAST}
-    moving = connect({})
-    moving.find = lambda name: address(places[name])
-    wire = Wire(moving)
+    where = [HOST]
+    wire = Wire(connect(lambda name: place(where[-1])))
     async with (
         Hop(certificates, EAST, says(http(b"first"))),
         Hop(certificates, WEST, says(http(b"second")), name=EAST),
     ):
         assert await (await wire.send("GET", URL, {})).read() == b"first"
-        places[HOST] = WEST
+        where.append("gw.west.example")
         assert await (await wire.send("GET", URL, {})).read() == b"second"
