@@ -3,6 +3,8 @@
 import asyncio
 import socket
 import stat
+import subprocess
+import sys
 import time
 
 import pytest
@@ -11,9 +13,12 @@ from lab import APPLY, DIAG, LOOKUP, Lab
 from sessions import EAST, HUB, NOC, WEST, until
 from stage import error_of, message, rpc
 
+from abr.core.rib import RoutingCore
 from abr.crypto.grant import parse
+from abr.dataplane.cards import PATH
 from abr.dataplane.errors import Code
 from abr.gateway import Gateway
+from abr.lab import attacks
 from abr.names import Capability
 
 GRANTED = {"namespace": "netops.example", "prefix": "change.apply", "max_extra": 1}
@@ -473,6 +478,49 @@ async def test_a_normal_gateway_has_no_switches(switchable):
     assert await post(switchable, EAST, "/lab", mode="off") == (404, {"error": why})
     for argv in ["switch"], ["switch", "mode=off"], ["attack", "H1"]:
         assert await switchable.abr(EAST, *argv) == (1, "", f"error: {why}\n")
+
+
+async def test_only_the_lab_loads_the_attack_tool(switchable):
+    assert type(switchable.gateway(EAST).core) is RoutingCore
+    assert type(switchable.gateway(NOC).core) is attacks.Core
+    code = "import sys, abr.cli, abr.gateway; print('abr.lab.attacks' in sys.modules)"
+    assert subprocess.check_output([sys.executable, "-c", code], text=True) == "False\n"
+
+
+async def test_what_hub_does_as_an_attacker(switchable):
+    """H7 and H4 between real gateways."""
+    await switchable.abr(NOC, "neighbor", "shut", EAST)
+    await until(lambda: switchable.path(NOC) == [HUB, EAST])
+    async with switchable.client() as client:
+
+        async def card():
+            response = await client.get(f"/cap/{APPLY}{PATH}")
+            return response.status_code, response.json().get("error")
+
+        assert await card() == (200, None)
+        await switchable.abr(HUB, "attack", "H7")
+        assert await card() == (502, "CARD_DIGEST_MISMATCH")
+        await switchable.abr(HUB, "attack", "H4")
+        assert await card() == (200, None)
+        assert switchable.events(HUB, "seen") == []  # cards are no requests
+        assert (await ask(client)).headers["abrp-served-by"] == EAST
+        [seen] = switchable.events(HUB, "seen")
+        assert (seen["capability"], seen["who"]) == (APPLY, f"gw.{NOC}")
+
+    def changes(domain):
+        changes = switchable.events(domain, "best_changed")
+        return [event["path"] for event in changes if event["capability"] == APPLY]
+
+    before = changes(NOC)
+    await switchable.stop(EAST, "agent")
+    await until(lambda: switchable.path(HUB) is None)
+    old = switchable.gateway(NOC).core.best_exact(Capability.parse(APPLY)).route.origin.issued
+    switchable.start(EAST, "agent")
+    await until(lambda: switchable.path(HUB) == [EAST])
+    noc = switchable.gateway(NOC).core
+    await until(lambda: noc.best_exact(Capability.parse(APPLY)).route.origin.issued > old)
+    assert changes(NOC) == before  # it never heard that the route was gone
+    assert changes(HUB)[-2:] == [[], [EAST]]
 
 
 # The socket, and who may use it

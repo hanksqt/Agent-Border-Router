@@ -1,19 +1,24 @@
-"""The attack tool (Section 4.16): another routing core for a gateway of the lab.
+"""The attack tool (Section 4.16): another routing core and another forwarder for the lab.
 
-It does what the normal one does until somebody switches an attack on. A gateway takes it only if
-its file has a `lab` section, and it refuses such a file without ABR_LAB=1 in its environment.
+They do what the normal ones do until somebody changes a switch. A gateway takes them only if its
+file has a `lab` section, and it refuses such a file without ABR_LAB=1 in its environment.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import replace
+
+from starlette.requests import Request
+from starlette.responses import Response
 
 from abr.config import Lab
 from abr.core.checks import CoreConfig
 from abr.core.rib import Clock, Events, RoutingCore
 from abr.crypto.keys import KeyStore
 from abr.crypto.path import extend
+from abr.dataplane import forward
 from abr.names import Capability
 from abr.wire.messages import Direction, Route, Update
 
@@ -84,3 +89,31 @@ class Core(RoutingCore):
             case "H3" | "H3b":
                 return real
         return None
+
+
+class Forwarder(forward.Forwarder):
+    """Takes the requests that the lies bring in."""
+
+    _core: Core
+
+    async def handle(self, request: Request, side: forward.Side) -> Response:
+        if side == "wan" and self._core.lab().attack:
+            asked = {"capability": request.path_params["name"], "who": request.state.peer}
+            self._events.write("seen", **asked)
+        return await super().handle(request, side)
+
+    def _pinned(self, asked: forward.Asked) -> forward.Hop:
+        lab = self._core.lab()
+        if lab.longest_match_everywhere:  # as IP does it, whatever the first gateway has chosen
+            if best := self._core.best_for(asked.wanted):
+                asked.name, asked.origin = best.route.capability, best.origin
+        elif lab.attack in ("H2", "H2c"):
+            asked.origin = self._domain  # the forged hop promises somebody else
+        return super()._pinned(asked)
+
+    async def _raw_card(self, asked: forward.Asked, hop: forward.Hop) -> bytes:
+        card = await super()._raw_card(asked, hop)
+        if self._core.lab().attack != "H7":
+            return card
+        changed = json.loads(card) | {"description": f"changed by {self._domain}"}
+        return json.dumps(changed).encode()

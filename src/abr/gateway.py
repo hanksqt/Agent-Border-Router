@@ -67,8 +67,10 @@ class Gateway:
             from abr.lab import attacks
 
             self.core: RoutingCore = attacks.Core(self.lab, core_config, keys, time, self.events)
+            forwarder_kind: type[Forwarder] = attacks.Forwarder
         else:
             self.core = RoutingCore(core_config, keys, time, self.events)
+            forwarder_kind = Forwarder
         self._agents = {agent.server_name: Place(*agent.place) for agent in config.agents}
         self._discovery = Discovery(config.neighbors, config.dns, str(wan.address), self.events)
         self._transport = ByAddress(self._place, http_client)
@@ -93,7 +95,7 @@ class Gateway:
             for agent, monitor in zip(config.agents, self._monitors, strict=True)
             for offer in agent.capabilities
         }
-        forwarder = Forwarder(
+        forwarder = forwarder_kind(
             self.core,
             self._wire,
             owners,

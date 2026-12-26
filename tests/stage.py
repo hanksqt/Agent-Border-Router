@@ -56,19 +56,19 @@ class Agent:
 
 
 class Stage:
-    def __init__(self, certificates, folder: Path, domain=NOC, net=None):
+    def __init__(self, certificates, folder: Path, domain=NOC, net=None, kind=Forwarder):
         self.certificates, self.domain, self.file = certificates, domain, folder / "owners.jsonl"
         self.net = net or network()
         self.core, self.log = self.net[domain], Log()
         self.clock = self.net.clock
-        self.agents = {}
+        self.agents, self.kind = {}, kind
         self.transport = transport(certificates, domain)
         self.wire = Wire(self.transport, self.clock.time)
         self.restart()
 
     def restart(self):
         self.owners = Owners(self.file)
-        self.forwarder = Forwarder(
+        self.forwarder = self.kind(
             self.core,
             self.wire,
             self.owners,

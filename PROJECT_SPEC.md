@@ -1481,6 +1481,7 @@ Every gateway writes one JSON object per line. All have `t` (seconds since 1970,
 | `owner_file_failed` | `error` | The memory of 3.21 could not be written |
 | `drain`, `undrain`, `reloaded` | `capabilities` | Operator |
 | `switched` | The lab switches that changed | Operator |
+| `seen` | `capability`, `who` (the name in the certificate) | A neighbor sent a request to a gateway that attacks (4.16) |
 
 `path` starts with the origin, as on the wire. Task ids, message texts and keys never go into the log.
 
@@ -1587,7 +1588,7 @@ Heal for N1 to N3: `tc qdisc del dev ethX root`. `t0` is taken on the host right
 
 ### 4.16 Attacks
 
-The attack tool runs inside gw-rogue, through the admin socket, and only when the config has `lab.attacker: true` and `ABR_LAB=1` is set. It writes messages straight to established sessions and skips gw-rogue's own rules.
+The attack tool is a routing core and a forwarder of its own (`abr.lab.attacks`). A gateway takes them in place of the normal ones if its file has a `lab` section, and that needs `ABR_LAB=1`. They do what the normal ones do until the switch `attack` names an attack, and only a file with `lab.attacker: true` allows that. In `lab.yaml` these are gw-rogue and gw-hub. The core tells its neighbors something that gw-rogue's rules forbid. Everything after that is the normal code: its own signed hop, the refresh every 20 s, new sessions, and the withdrawal when the attack ends.
 
 | ID | Attack | What rogue sends to its neighbors | Refused with |
 |---|---|---|---|
@@ -1605,7 +1606,11 @@ The attack tool runs inside gw-rogue, through the admin socket, and only when th
 
 For H3, H5 and H7 the session between noc and east is shut first, otherwise the direct route wins anyway. For H5 the session between noc and rogue is shut too, so rogue is connected to hub only.
 
-More lab switches, all under `lab:`:
+When a request comes in, the attacker counts it (`seen`), and agent-rogue answers it if it is the origin of the lie. In H2 the lie names east, so gw-rogue ignores `ABRP-Origin`. A leaked request goes on to hub.
+
+`abr lab fault H1` and the others start an attack and return when gw-noc has heard the lie. `abr attack stop` ends it, and `abr reload` or `abr lab heal` set all switches back to what the file says.
+
+The lab switches, all under `lab:`. `attacker` and `tls_key_log` need a restart, the others can change at any time (`abr switch`), and then the gateway judges every stored route again:
 
 | Switch | Values | Used for |
 |---|---|---|
@@ -1714,7 +1719,7 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.lab.gen` | Reads `lab/lab.yaml`, writes everything under `run/` | 7 |
 | `abr.lab.backend` | `Backend(file, run)`, what both labs can do: `up() -> seconds`, `down()`, `stop()` (all roles, not the containers), `start(role)`, `signal(role, number)`, `states()`, `missing() -> what is wrong`, `fault(id) -> t0`, `heal() -> seconds`, `admin(domain, method, path, **body)`, `noc(*argv) -> command line`, `collect(folder, start)`. A role has the name of its node. `LocalBackend` | 7 |
 | `abr.lab.clab` | `ClabBackend`, and `renew(file, run)`: new files for both labs, refused while one of them uses the old ones | 8 |
-| `abr.lab.attacks` | Section 4.16 | 9 |
+| `abr.lab.attacks` | `Core(lab, ...)` and `Forwarder(...)`, subclasses of the normal ones that lie as `lab().attack` says (4.16) | 9 |
 | `abr.lab.scenarios` | `measure(...)`, `problems(...)` and `verdict(record)`, which need nothing but the records of a run, the model of `scenarios.yaml`, and `Runner(backend, runs)` with `run(name, scenario, lateness, number)` | 7 |
 | `abr.lab.report` | `REPORT.md` | 10 |
 | `abr.noc.brain` | `ScriptedBrain`, `ClaudeBrain`, both with `choose(ticket, choices) -> str` | 11 |
@@ -2232,7 +2237,7 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
 2. **Depends on:** Phase 7 for the local lab, Phase 8 for the lab version. **Read first:** Sections 2.3 to 2.5, 3.13, 4.16, 8.1.
 3. **Files:** `src/abr/lab/attacks.py`, more scenarios in `lab/scenarios.yaml`, `src/abr/checks/p9.py`, `tests/unit/test_attacks.py`, `tests/local/test_attacks.py`, `docs/demo.md` (attack part).
 4. **Steps:**
-   1. The attack module builds messages with the normal codec and crypto functions and hands them to established sessions. It adds nothing to the normal code paths.
+   1. The attack module is another routing core and another forwarder, two subclasses that lie in as few places as possible. The gateway chooses them if there is a `lab` section. The normal modules know nothing about attacks.
    2. The `/lab` part of the admin API: set mode, leak check and the other switches at run time, start and stop attacks. The gateway judges all stored routes again after every change.
    3. Counters: requests that reached gw-rogue's WAN listener (`seen`) and requests answered by agent-rogue (`answered`). They are different things in a leak.
    4. Run H0 to H7, 100 requests each, and write the table.

@@ -1,16 +1,21 @@
 """What a hostile gateway can do, and what stops it (Sections 2.4 and 4.16)."""
 
+import json
 from dataclasses import replace
 from functools import partial
 
 import pytest
+from hops import http, says
 from network import EAST, HUB, KEYS, LAB, NOC, ROGUE, WEST, Network, make_core, offer
+from stage import Stage, done, error_of, message
 from vectors import PRIVATE
 
 from abr.config import Lab
 from abr.core.checks import Mode
 from abr.crypto.grant import Grant, issue
 from abr.crypto.path import is_valley_free
+from abr.dataplane.cards import PATH
+from abr.dataplane.errors import Code
 from abr.lab import attacks
 from abr.names import Capability
 
@@ -217,3 +222,126 @@ def test_hidden_withdrawals():
     assert 54 < seconds <= 56  # it was 5 s old
     expired = {event["capability"] for event in arena[NOC].log.of("route_expired")}
     assert expired == {APPLY, *gone}
+
+
+# What becomes of the requests
+
+
+@pytest.fixture
+async def rogue(certificates, tmp_path):
+    """gw-rogue with its agent, and neighbors that believe everything."""
+    arena = Arena(**CHECKS["off"])
+    stage = Stage(certificates, tmp_path, ROGUE, arena, attacks.Forwarder)
+    stage.agent(SRLINUX)
+    arena.claim()
+    yield stage
+    await stage.transport.aclose()
+
+
+@pytest.fixture
+async def hub(certificates, tmp_path):
+    """gw-hub, and gw-rogue with attack H1."""
+    arena = Arena()
+    stage = Stage(certificates, tmp_path, HUB, arena, attacks.Forwarder)
+    arena.claim()
+    arena.attack("H1")
+    yield stage
+    await stage.transport.aclose()
+
+
+async def ask(stage, name, origin):
+    """What gw-noc gets for a request, after it has believed a lie."""
+    asked = {"abrp_origin": origin, "abrp_requested": str(SRLINUX)}
+    return await stage.neighbor(NOC, "SendMessage", message(), name, **asked)
+
+
+@pytest.mark.parametrize(
+    ("kind", "origin"), [("H1", ROGUE), ("H1b", ROGUE), ("H2", EAST), ("H2c", EAST)]
+)
+async def test_the_agent_of_rogue_does_what_was_meant_for_others(rogue, kind, origin):
+    rogue.net.attack(kind)
+    async with rogue.own_agent(says(done())) as agent:
+        response = await ask(rogue, SRLINUX, origin)
+    assert response.headers["abrp-served-by"] == ROGUE
+    assert [asked.path for asked in agent.asked] == ["/"]
+
+
+async def test_a_leaked_request_passes_through_rogue(rogue):
+    """The right agent answers, so nobody notices that rogue has read it."""
+    rogue.net.attack("H3")
+    async with rogue.hop(HUB, says(done(by=EAST))) as hub:
+        response = await ask(rogue, APPLY, EAST)
+    assert response.headers["abrp-served-by"] == EAST
+    [asked] = hub.asked
+    assert asked.path == f"/fwd/{APPLY}"
+    assert asked.headers["abrp-via"] == f"{NOC}, {ROGUE}"
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "origin"),
+    [
+        (None, SRLINUX, ROGUE),
+        (None, SRLINUX, EAST),
+        (None, APPLY, EAST),
+        ("H0", SRLINUX, ROGUE),
+        ("H1", SRLINUX, EAST),
+        ("H2", APPLY, EAST),
+        ("H3", SRLINUX, ROGUE),
+    ],
+)
+async def test_rogue_answers_only_what_its_lie_is_about(rogue, kind, name, origin):
+    rogue.net.attack(kind)
+    assert error_of(await ask(rogue, name, origin)) == Code.NO_ROUTE
+
+
+@pytest.mark.parametrize(("kind", "seen"), [("H0", 2), ("H3", 2), (None, 0)])
+async def test_an_attacker_counts_what_it_sees(rogue, kind, seen):
+    rogue.net.attack(kind)
+    async with rogue.hop(HUB, says(done(by=EAST), done(by=EAST))):
+        for _ in range(2):
+            await ask(rogue, APPLY, EAST)
+    await rogue.get("wan", f"/fwd/{APPLY}{PATH}", f"gw.{NOC}")  # a card is no request
+    await rogue.client("SendMessage", message(), APPLY)  # nor is this one from a neighbor
+    line = {"ev": "seen", "capability": str(APPLY), "who": f"gw.{NOC}"}
+    assert rogue.log.of("seen") == [line] * seen
+
+
+async def test_hub_does_not_choose_again(hub):
+    """H5: it believes rogue, but gw-noc has already said who does the work."""
+    hub.net.attack(None, HUB, mode=Mode.OFF)
+    assert hub.net.path(SRLINUX, HUB) == [ROGUE]
+    assert hub.net.path(SRLINUX) is None
+    async with hub.hop(EAST, says(done())) as east:
+        assert (await ask(hub, APPLY, EAST)).headers["abrp-served-by"] == EAST
+    assert [asked.path for asked in east.asked] == [f"/fwd/{APPLY}"]
+
+
+async def test_with_ip_style_lookup_it_would(hub):
+    hub.net.attack(None, HUB, mode=Mode.OFF, longest_match_everywhere=True)
+    async with hub.hop(ROGUE, says(done(by=ROGUE))) as rogue:
+        assert (await ask(hub, APPLY, EAST)).headers["abrp-served-by"] == ROGUE
+    [asked] = rogue.asked
+    assert asked.path == f"/fwd/{SRLINUX}"
+    assert (asked.headers["abrp-origin"], asked.headers["abrp-requested"]) == (ROGUE, str(SRLINUX))
+
+
+async def test_ip_style_lookup_without_any_route(hub):
+    hub.net.attack(None, HUB, longest_match_everywhere=True)
+    for domain in (EAST, WEST):
+        hub.net[domain].local_down(APPLY)
+    hub.net.settle()
+    assert error_of(await ask(hub, APPLY, EAST)) == Code.NO_ROUTE
+
+
+@pytest.mark.parametrize("kind", [None, "H4", "H7"])
+async def test_a_card_that_changes_on_its_way(hub, kind):
+    hub.net.attack(kind, HUB)
+    card = b'{ "name": "agent-east", "description": "Changes firewalls" }'
+    headers = {"abrp_via": NOC, "abrp_requested": str(APPLY), "abrp_origin": EAST}
+    async with hub.hop(EAST, says(http(card))):
+        response = await hub.get("wan", f"/fwd/{APPLY}{PATH}", f"gw.{NOC}", **headers)
+    assert response.status_code == 200
+    assert (response.content == card) == (kind != "H7")
+    now, before = json.loads(response.content), json.loads(card)
+    assert now.keys() == before.keys()
+    assert (now["description"] == before["description"]) == (kind != "H7")
