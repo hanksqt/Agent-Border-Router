@@ -65,14 +65,14 @@ class Discovery:
         """
         if domain in self._fixed:
             return self._fixed[domain]
-        before = self._known.get(domain)
         try:
             found = await self._ask(f"gw.{domain}")
         except (DNSException, LookupError) as error:
             self._events.write("discovery_failed", neighbor=domain, error=str(error))
-            if before is None:
+            if domain not in self._known:
                 raise OSError(str(error)) from error
-            return before
+            return self._known[domain]
+        before = self._known.get(domain)  # not sooner, another lookup may have been faster
         self._known[domain] = found
         if before is None or before[:2] != found[:2]:
             (address, port), data = found.session, "{}:{}".format(*found.data)

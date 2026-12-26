@@ -10,7 +10,7 @@ import dns.rcode
 import dns.resolver
 import dns.rrset
 import pytest
-from sessions import EAST, HOST
+from sessions import EAST, HOST, until
 
 from abr import discovery
 from abr.config import Dns, Neighbor
@@ -174,6 +174,23 @@ async def test_the_same_answer_again_is_no_news(server, ask):
     server.ttl = 30
     assert (await noc.find(EAST)).ttl == 30
     assert len(noc.log()) == 1
+
+
+async def test_two_lookups_at_once_are_one_discovery(server, ask):
+    """At the start the session, the first request and `watch` can all ask."""
+    noc = ask()
+    assert await asyncio.gather(noc.find(EAST), noc.find(EAST)) == [FOUND, FOUND]
+    assert [event["ev"] for event in noc.log()] == ["discovered"]
+
+
+async def test_a_lookup_that_fails_uses_what_another_one_has_found(server, ask):
+    server.lost = 1
+    noc = ask()
+    slow = asyncio.create_task(noc.find(EAST))  # its question gets lost
+    await until(lambda: server.asked)
+    assert await noc.find(EAST) == FOUND
+    server.rcode = dns.rcode.NXDOMAIN
+    assert await slow == FOUND
 
 
 async def test_a_silent_server_costs_two_seconds(server, ask):
