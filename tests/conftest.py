@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from sessions import make_certificates
 
 TESTS = Path(__file__).parent
 
@@ -19,3 +20,8 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 @pytest.fixture
 def seeds(request: pytest.FixtureRequest) -> range:
     return range(*map(int, request.config.getoption("--seeds").split(":")))
+
+
+@pytest.fixture(scope="session")
+def certificates(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return make_certificates(tmp_path_factory.mktemp("tls"))

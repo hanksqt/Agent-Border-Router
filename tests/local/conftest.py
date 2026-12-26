@@ -1,10 +1,5 @@
 import pytest
-from sessions import Neighbor, make_certificates
-
-
-@pytest.fixture(scope="session")
-def certificates(tmp_path_factory):
-    return make_certificates(tmp_path_factory.mktemp("tls"))
+from sessions import Neighbor
 
 
 @pytest.fixture(autouse=True)
