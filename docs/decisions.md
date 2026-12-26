@@ -1,0 +1,47 @@
+# Decisions
+
+Section numbers point to `PROJECT_SPEC.md`.
+
+## Made while planning
+
+| ID | Decision | Main alternative | Reason |
+|---|---|---|---|
+| D1 | Path vector | Link state, DHT, or a central controller | Organizations do not share their inner topology and have no common operator. The path itself is what gets signed and checked |
+| D2 | A new small protocol | A new address family in BGP | BGP needs AS numbers and routers that know the family. A clean protocol is easier to read, to model and to dissect. Message types, error codes and RIB names stay BGP's |
+| D3 | Domains named by DNS names | Numbers or public keys | People can read them, TLS certificates already carry them |
+| D4 | TCP with TLS 1.3 | QUIC | One ordered stream is all a routing session needs, and Python's standard library has TLS |
+| D5 | The domain whose name sorts first dials | Both dial, then resolve the collision as BGP does | Removes a whole part of the state machine |
+| D6 | One route per UPDATE | Several capabilities sharing attributes | Every route has its own grant and signatures, so nothing could be shared |
+| D7 | Each signature covers the name of the next domain | Sign only the path so far | Otherwise a route signed for hub could be shown to anyone, and hops could be cut out |
+| D8 | The grant travels inside the route (140 bytes) | A separate repository like RPKI | A gateway can judge a route with nothing but local trust anchors |
+| D9 | No grant means refused | "NotFound" is accepted, as in RPKI | RPKI arrived when BGP already had two decades of unsigned routes. ABRP starts clean |
+| D10 | Preference bands per relationship, operator choice only inside a band | Free LOCAL_PREF | Section 2.6 |
+| D11 | Only the first gateway does longest match. Later ones forward by the exact announced name | Longest match at every hop, like IP | A transit that does not validate cannot pull requests to a hijacker [tested]: 0 of 100 stolen against 100 of 100 with IP style lookup. It also keeps each name its own loop free tree |
+| D12 | Retry only what certainly was not done | Retry everything | Section 2.10 |
+| D13 | "Safe" is said by the origin and signed | The client says it | The provider knows whether its work changes something |
+| D14 | Follow-ups name the owning domain in a header, transit gateways remember nothing | Every gateway remembers the next hop per task | My first version did the latter. It lost tasks whenever the path changed. Now a task survives a path change [tested] |
+| D15 | An unknown task id is answered with "not found" | Pass it on and let the agent decide | Otherwise a neighbor could probe for other domains' tasks |
+| D16 | The capability is part of the URL path | A2A's `tenant` field | Works with every A2A client and is visible in logs |
+| D17 | The route carries a digest of the raw agent card | Trust the card as delivered | A transit gateway could otherwise change what the client believes about the agent |
+| D18 | Routes live 60 s and are signed again every 20 s | Routes without an end | Limits how long a hidden withdrawal can do damage |
+| D19 | Hold time 3 s | 90 s, or a separate BFD session | Keepalives cost 8 bytes per second. BFD would be a second protocol |
+| D20 | The gateway probes its own agents | Agents register and send heartbeats | Agents stay unmodified A2A agents |
+| D21 | Routing core and session state machine without sockets or clocks | One asyncio program | Every rule can be tested in microseconds with a fake clock |
+| D22 | Python | Go or Rust | 1,000 capabilities from two origins cost 1.4 s of CPU for all four gateways together [tested]. Enough for a lab |
+| D23 | A router named `inet` in the middle of the lab | A bridge, or the management network | One place to capture, delay and cut traffic between any two domains |
+| D24 | Containers sleep, roles are started with `docker exec` | The role is the container's main process | Killing a container's main process removes its links, and `docker start` does not bring them back [tested] |
+| D25 | Model in TLA+ and random tests on the code | Only one of them | The model finds design errors, the random tests find coding errors |
+| D26 | Claude picks a capability from a list and never a provider | Let the model choose the partner | Choosing the partner is what the signed routes are for |
+| D27 | After an unknown outcome the client asks with `ListTasks` and its own context id | An idempotency key, or a new "what happened to this message" call | Plain A2A, so agents and clients stay unmodified [tested] |
+| D28 | Every request has a start limit of 10 s | Check whether the caller is still connected | I tried that check first. A gateway that wakes up from a freeze sees the old request before it sees that the caller is gone, and 1 request per freeze still ran [tested] |
+| D29 | Baselines run inside the same gateway behind a lab switch | Separate baseline programs | Only the source of the next hop differs, so the comparison is fair |
+
+## Made while building
+
+| ID | Decision | Main alternative | Reason |
+|---|---|---|---|
+| D30 | `abr.core.reasons` exists from Phase 1 on, with all 20 codes | Build it in Phase 5 | `crypto.grant.check` already returns nine of them |
+| D31 | `KeyStore.domain_key` and `KeyStore.anchor` return the key, or the `Reason` why there is none | Return None | "We know no key for this name" and "this is not one of its keys" are two different codes, and the type checker makes every caller handle both |
+| D32 | `tests/conftest.py` exists from Phase 0 on | Phase 1 | `make test` selects by marker, and the markers come from this file |
+| D33 | Lint rules S603 and S607 are off in `abr.checks` and in the tests | Switch them off line by line | These places start fixed tools by name, never anything that came from outside |
+| D34 | Work is committed straight to `main` | A feature branch per phase | One person works on the repo, and the phase checks look at CI on `main` |

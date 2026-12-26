@@ -2,6 +2,7 @@
 name = "agent-border-router"
 version = "0.1.0"
 description = "A border router for AI agents: a BGP style routing protocol for agent capabilities, with signed origins and paths"
+readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.14,<3.15"
