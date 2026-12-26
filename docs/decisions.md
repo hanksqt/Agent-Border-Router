@@ -117,6 +117,7 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D104 | The lab agent keeps its newest 10,000 tasks. Once it had to drop one, an unknown context id gets an error | Keep every task, as it did until Phase 12 | After 230 runs agent-east had 32,343 tasks in a file with 163,125 lines and needed 17 s to start. The lab waits 15 s, so the next group of scenarios stopped after its first run |
 | D105 | An unknown outcome only counts as settled if the execution log of the agent says the same as the agent did | Every final answer counts, as it was until Phase 12 | The goal is that nobody sends a change again that was done. An agent that forgot it would say "never done", and the number of settled outcomes would have looked just as good |
 | D106 | Since version 1.0.0 the protocol is in `docs/protocol.md`, and Section 3 of the spec stays what I built from | One text | The spec also talks about phases, tests and the lab, which a reader of the protocol does not need. A unit test compares `docs/protocol.md` and the Internet-Draft with the code, so neither can drift away from it |
+| D109 | `make draft` never asks the Internet | `kramdown-rfc` as it comes | It fetches a reference again when its file is a week old. A build in CI would depend on the servers of the IETF, and a new version of a cited draft would change the text |
 
 ## Measured in Phase 8
 

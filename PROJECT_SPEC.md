@@ -1836,7 +1836,7 @@ All checked on December 25, 2026. Do not upgrade anything while building. If a p
 | `interop-dns` | DNS-AID library against our zones |
 | `brain-eval` | The 20 tickets, `python -m abr.checks.p11 $(BRAIN)`. `BRAIN=claude` needs a key, asks three times and writes the answers into `runs/` |
 | `report` | `abr lab report`: writes `REPORT.md`, its chart and the results in the README from `runs/` |
-| `draft` | Builds the Internet-Draft into `build/draft/` |
+| `draft` | Builds the Internet-Draft into `build/draft/`, with the reference files in `draft/.refcache/` and without the Internet |
 | `check-p%` | `uv run python -m abr.checks p$*` |
 | `check-all` | Every phase check built so far |
 | `clean` | Stops the local lab and removes `build/`, `run/local/` and TLC's files. Never touches `.secrets/` or `runs/` |
@@ -2385,7 +2385,7 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
 4. **Steps:**
    1. Bring Section 3 and the code together. Whatever changed while building goes into `docs/protocol.md`.
    2. The draft in kramdown-rfc from `docs/protocol.md`: category experimental, submission type independent. Leave out the lab. Add an "Implementation Status" section (RFC 7942) that names this repo.
-   3. `make draft` runs `kramdown-rfc`, then `xml2rfc --text --html`. The first run needs the Internet for the reference files, commit `draft/.refcache/` afterwards.
+   3. `make draft` runs `kramdown-rfc`, then `xml2rfc --text --html`, both without the Internet. A new reference needs one run of `kramdown-rfc` with it, from inside `draft/`, and then a commit of the new file in `draft/.refcache/`.
    4. README from Section 8.3 with `humanizer`. Every number comes from the report.
    5. Fill the brackets in the resume bullets and talking points of Section 8.
    6. Final `diff-review` over the whole repo, `app-security-review`, `security-scan`.
@@ -2438,7 +2438,7 @@ Only after v1.0.0, each as its own small project with its own check.
 | Interop | `make tck`, `make interop-dns` | Kit and library, each in its own environment | Every push | A2A conformance, DNS-AID discovery |
 | Lab | `tests/lab`, `lab` | Docker, containerlab | Laptop only | Topology, network faults, all numbers in the report |
 
-1. Every reason code, every error code and every notification code appears in at least one test. `tests/unit/test_documents.py` compares `docs/protocol.md` with the code: names, codes, sizes, limits and test vectors.
+1. Every reason code, every error code and every notification code appears in at least one test. `tests/unit/test_documents.py` compares `docs/protocol.md` and the Internet-Draft with the code: names, codes, sizes, limits and test vectors.
 2. Coverage: 90 percent of lines for `abr.wire`, `abr.crypto`, `abr.core` and `abr.session.fsm`, 80 percent overall.
 3. Tests never use the network outside loopback. For Claude they use the real SDK with a transport that makes up the answers. Only `--brain claude` and `make brain-eval BRAIN=claude` ask the real one.
 

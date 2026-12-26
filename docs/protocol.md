@@ -2,7 +2,7 @@
 
 ABRP, the Agent Border Routing Protocol, is a path vector protocol for the capabilities of AI agents. Gateways of different organizations tell each other what the agents behind them can do and over which domains a request gets there, and they pass A2A requests on along these routes. This is the protocol as `abr` 1.0.0 speaks it.
 
-It is an experiment. It is no standard and has not been submitted to the IETF. Unit tests compare the tables here with the code, and [tests/golden/vectors.json](../tests/golden/vectors.json) pins the wire format.
+It is an experiment. It is no standard and has not been submitted to the IETF. The same text, written as an Internet-Draft, is in [draft/](../draft/). Unit tests compare the tables here with the code, and [tests/golden/vectors.json](../tests/golden/vectors.json) pins the wire format.
 
 All numbers are in network byte order. MUST, SHOULD and MAY follow RFC 2119 and RFC 8174.
 

@@ -1,0 +1,17 @@
+<reference anchor="RFC9319" target="https://www.rfc-editor.org/info/rfc9319">
+  <front>
+    <title>The Use of maxLength in the Resource Public Key Infrastructure (RPKI)</title>
+    <author fullname="Y. Gilad" initials="Y." surname="Gilad"/>
+    <author fullname="S. Goldberg" initials="S." surname="Goldberg"/>
+    <author fullname="K. Sriram" initials="K." surname="Sriram"/>
+    <author fullname="J. Snijders" initials="J." surname="Snijders"/>
+    <author fullname="B. Maddison" initials="B." surname="Maddison"/>
+    <date month="October" year="2022"/>
+    <abstract>
+      <t>This document recommends ways to reduce the forged-origin hijack attack surface by prudently limiting the set of IP prefixes that are included in a Route Origin Authorization (ROA). One recommendation is to avoid using the maxLength attribute in ROAs except in some specific cases. The recommendations complement and extend those in RFC 7115. This document also discusses the creation of ROAs for facilitating the use of Distributed Denial of Service (DDoS) mitigation services. Considerations related to ROAs and RPKI-based Route Origin Validation (RPKI-ROV) in the context of destination-based Remotely Triggered Discard Route (RTDR) (elsewhere referred to as "Remotely Triggered Black Hole") filtering are also highlighted.</t>
+    </abstract>
+  </front>
+  <seriesInfo name="BCP" value="185"/>
+  <seriesInfo name="RFC" value="9319"/>
+  <seriesInfo name="DOI" value="10.17487/RFC9319"/>
+</reference>

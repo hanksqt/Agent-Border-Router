@@ -3,7 +3,7 @@ UV ?= uv
 .DEFAULT_GOAL := help
 .PHONY: help setup tools tools-coredns tools-tla tools-tck lint test test-dissector tla tla-full \
 	planted-bugs lab-gen image lab-up lab-down capture local-up local-down scenarios report \
-	brain-eval tck interop-dns clean check-all
+	brain-eval tck interop-dns draft clean check-all
 
 help: ## show this list
 	@grep -hE '^[a-zA-Z0-9%-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 18
@@ -73,6 +73,12 @@ tck: ## the A2A conformance kit against its own agent, alone and behind three ga
 
 interop-dns: ## the DNS-AID library looks for our gateway (its first run downloads it)
 	@$(UV) run python -m abr.checks.p12 dnsaid
+
+DRAFT := draft-shih-agent-border-routing-00
+draft: ## the Internet-Draft as text and HTML in build/draft/ (needs kramdown-rfc)
+	mkdir -p build/draft
+	cd draft && KRAMDOWN_OFFLINE=1 kramdown-rfc $(DRAFT).md > ../build/draft/$(DRAFT).xml
+	$(UV) run --group draft xml2rfc --no-network --text --html build/draft/$(DRAFT).xml
 
 planted-bugs: ## 8 bugs, each in its own copy of the core: do the tests find them?
 	@$(UV) run python scripts/planted-bugs.py

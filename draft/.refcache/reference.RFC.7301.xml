@@ -1,0 +1,15 @@
+<reference anchor="RFC7301" target="https://www.rfc-editor.org/info/rfc7301">
+  <front>
+    <title>Transport Layer Security (TLS) Application-Layer Protocol Negotiation Extension</title>
+    <author fullname="S. Friedl" initials="S." surname="Friedl"/>
+    <author fullname="A. Popov" initials="A." surname="Popov"/>
+    <author fullname="A. Langley" initials="A." surname="Langley"/>
+    <author fullname="E. Stephan" initials="E." surname="Stephan"/>
+    <date month="July" year="2014"/>
+    <abstract>
+      <t>This document describes a Transport Layer Security (TLS) extension for application-layer protocol negotiation within the TLS handshake. For instances in which multiple application protocols are supported on the same TCP or UDP port, this extension allows the application layer to negotiate which protocol will be used within the TLS connection.</t>
+    </abstract>
+  </front>
+  <seriesInfo name="RFC" value="7301"/>
+  <seriesInfo name="DOI" value="10.17487/RFC7301"/>
+</reference>

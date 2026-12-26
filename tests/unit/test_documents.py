@@ -1,4 +1,4 @@
-"""The text about ABRP says what the code does, and every page can be read and followed."""
+"""The two texts about ABRP say what the code does, and every page can be read and followed."""
 
 import json
 import re
@@ -17,7 +17,7 @@ from abr.session import fsm, manager
 from abr.wire import codec
 from abr.wire.messages import MAX_HOPS, SAFE, MessageType, Role
 
-TEXTS = ["docs/protocol.md"]
+TEXTS = ["docs/protocol.md", "draft/draft-shih-agent-border-routing-00.md"]
 VECTORS = json.loads((ROOT / "tests/golden/vectors.json").read_text())
 
 
@@ -29,7 +29,7 @@ def numbered(items):
     return ", ".join(f"{item.value} {item.name}" for item in items)
 
 
-# What the text has to say, in these words. The factors in the timer table are in test_fsm.py
+# What both texts have to say, in these words. The factors in the timer table are in test_fsm.py
 SAID = [
     f"domain has at most {names.MAX_DOMAIN} octets",
     f"capability at most {names.MAX_CAPABILITY}.",

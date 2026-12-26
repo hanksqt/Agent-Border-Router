@@ -173,6 +173,21 @@ make report
 
 `make report` writes `REPORT.md`, the chart and two parts of the README. If a scenario has fewer than 5 runs with the code of now, it says which one and writes nothing. `uv run abr lab report --check` only compares.
 
+## Build the Internet-Draft
+
+```
+make draft
+```
+
+This needs `kramdown-rfc`, which is in the package `ruby-kramdown-rfc2629` on Ubuntu 26.04, and writes the text and the HTML into `build/draft/`. The files about all references are in `draft/.refcache/`, so it works without the Internet. After adding a reference, fetch its file once and commit it:
+
+```
+cd draft
+kramdown-rfc draft-shih-agent-border-routing-00.md > /dev/null
+```
+
+`make test` compares the numbers in the draft and in `docs/protocol.md` with the code. If you change a timer, it names the texts that are wrong now.
+
 ## Take an agent out of service
 
 Drain it first. The gateway withdraws what the agent offers, and requests that are already on their way are still served.
