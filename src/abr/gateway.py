@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from abr import config as configs
+from abr.admin import admin_app, listen
 from abr.config import GatewayConfig, load
 from abr.core.checks import CoreConfig, Mode
 from abr.core.rib import RoutingCore
@@ -40,6 +41,7 @@ SWEEP = 1.0  # seconds between two looks at everything that can expire
 class Gateway:
     def __init__(self, file: Path) -> None:
         """Raises OSError or ValueError if this file is wrong, or one that it names."""
+        self._file = file
         self.config = config = load(file, GatewayConfig)
         wan, lan, tls = config.wan, config.lan, config.tls
         session_server, session_client = self._tls(tls.server, ALPN), self._tls(tls.client, ALPN)
@@ -50,6 +52,8 @@ class Gateway:
             places = [(str(wan.address), wan.data_port), (str(lan.address), lan.port)]
             self._sockets = [opened.enter_context(socket.create_server(at)) for at in places]
             owners = Owners(config.state_dir / "owners.jsonl")
+            self._sockets.append(opened.enter_context(listen(config.admin_socket)))
+            opened.callback(config.admin_socket.unlink, missing_ok=True)
             log = sys.stdout
             if config.event_log:
                 log = opened.enter_context(config.event_log.open("a"))
@@ -92,7 +96,9 @@ class Gateway:
         self._listeners = [
             Listener(wan_app(forwarder), http_server),
             Listener(lan_app(forwarder), http_server),
+            Listener(admin_app(self)),
         ]
+        self._drained: set[Capability] = set()
         self._stopping = asyncio.Event()
 
     async def run(self) -> None:
@@ -123,6 +129,60 @@ class Gateway:
 
     def stop(self) -> None:
         self._stopping.set()
+
+    # For the operator (Section 4.12)
+
+    def drain(self, name: Capability | None = None) -> list[Capability]:
+        """Takes one of our own capabilities back, or all, while the agents go on working."""
+        names = self._ours(name)
+        self._drained.update(names)
+        return self._tell("drain", names)
+
+    def undrain(self, name: Capability | None = None) -> list[Capability]:
+        names = self._ours(name)
+        self._drained.difference_update(names)
+        return self._tell("undrain", names)
+
+    def _ours(self, name: Capability | None) -> list[Capability]:
+        if name and name not in self._offers:
+            raise LookupError(f"no agent of ours offers {name}")
+        return [name] if name else list(self._offers)
+
+    def _tell(self, ev: str, names: list[Capability]) -> list[Capability]:
+        self.events.write(ev, capabilities=names)
+        for name in names:
+            self._announce(name)
+        return names
+
+    def reload(self) -> list[Capability]:
+        """Lists, preferences, trust files, grants and our signing key, all of them or nothing.
+
+        Returns the names that have another route now.
+        """
+        new = load(self._file, GatewayConfig)
+        fixed, wanted = _fixed(self.config), _fixed(new)
+        if changed := [key for key in fixed if fixed[key] != wanted[key]]:
+            raise ValueError(f"only a restart can change: {', '.join(changed)}")
+        core_config, keys, grants = _core_config(new), _keys(new), _grants(new)
+        before = self._choice()
+        self.config, self._grants = new, grants
+        self.core.reconfigure(core_config, keys)
+        for name in self._offers:
+            self._announce(name)
+        after = self._choice()
+        names = [name for name in before | after if before.get(name) != after.get(name)]
+        self.events.write("reloaded", capabilities=names)
+        return names
+
+    def _choice(self) -> dict[Capability, tuple[str, list[str]]]:
+        found = self.core.candidates()
+        return {
+            one.route.capability: (one.via, [hop.domain for hop in one.route.path])
+            for one in found
+            if one.best
+        }
+
+    # The parts at work
 
     async def _wait(self) -> None:
         await self.sessions.listening.wait()
@@ -172,11 +232,24 @@ class Gateway:
     def _announce(self, name: Capability) -> None:
         """Announce it or take it back, as it has to be now."""
         offer, monitor = self._offers[name]
-        if monitor.up:
+        if monitor.up and name not in self._drained:
             digest = sha256(monitor.card).digest()
             self.core.local_up(name, self._grants[name], offer.safe, digest)
         else:
             self.core.local_down(name)
+
+
+def _fixed(config: GatewayConfig) -> dict[str, object]:
+    """Everything that `reload` cannot change."""
+    every = "__all__"
+    return config.model_dump(
+        exclude={
+            "domain_key": True,
+            "trust": True,
+            "neighbors": {every: {"imports", "exports", "prefer"}},
+            "agents": {every: {"capabilities": {every: {"grant"}}}},
+        }
+    )
 
 
 def _core_config(config: GatewayConfig) -> CoreConfig:

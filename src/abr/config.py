@@ -17,6 +17,7 @@ from pydantic import (
     ConfigDict,
     Field,
     FilePath,
+    PlainSerializer,
     PlainValidator,
     ValidationError,
     model_validator,
@@ -36,13 +37,27 @@ def load[T: Section](file: Path, kind: type[T]) -> T:
     try:
         return kind.model_validate(yaml.safe_load(file.read_text()))
     except ValidationError as error:
-        problems = [
-            ": ".join([*filter(None, [".".join(map(str, found["loc"]))]), found["msg"]])
-            for found in error.errors()
-        ]
+        problems = _problems(error)
     except (yaml.YAMLError, UnicodeDecodeError) as error:
         problems = [str(error)]
-    raise ValueError("\n  ".join([f"{file}:", *problems]).replace("Value error, ", ""))
+    raise ValueError("\n  ".join([f"{file}:", *problems]))
+
+
+def parse[T: Section](body: bytes, kind: type[T]) -> T:
+    """The same for JSON from the admin API. Nothing at all is an empty object."""
+    try:
+        return kind.model_validate_json(body or b"{}")
+    except ValidationError as error:
+        raise ValueError("; ".join(_problems(error))) from None
+
+
+def _problems(error: ValidationError) -> list[str]:
+    return [
+        ": ".join(filter(None, [".".join(map(str, found["loc"])), found["msg"]])).replace(
+            "Value error, ", ""
+        )
+        for found in error.errors()
+    ]
 
 
 def _capability(value: object) -> Capability:
@@ -69,6 +84,7 @@ def _agent_url(text: str) -> str:
 
 type Port = Annotated[int, Field(ge=1, le=65535)]
 type Name = Annotated[str, AfterValidator(check_domain)]  # of a domain or a host
+type OfferName = Annotated[Capability, PlainValidator(_capability), PlainSerializer(str)]
 type List = tuple[Annotated[str, AfterValidator(_entry)], ...]
 
 
@@ -127,7 +143,7 @@ class Neighbor(Section):
 
 
 class Offer(Section):
-    name: Annotated[Capability, PlainValidator(_capability)]
+    name: OfferName
     grant: FilePath
     safe: bool = False
 

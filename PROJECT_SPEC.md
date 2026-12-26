@@ -1414,12 +1414,12 @@ Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name 
 | `abr gateway --config FILE` | Runs a gateway |
 | `abr agent --config FILE` | Runs a lab agent |
 | `abr show summary` | One line per neighbor: role, state, time in state, messages in and out, routes accepted and refused |
-| `abr show routes` | All routes. `*>` best, `*` usable, `!` refused with the reason |
+| `abr show routes` | All routes. `*>` best, `*` usable, `-` its neighbor is blocked for a while (3.16), `!` refused with the reason |
 | `abr show route CAPABILITY` | Every candidate with path, directions, grant fields, age and the result of each check |
 | `abr show catalog` | Names with a valid route, as clients see them |
 | `abr drain [CAPABILITY]`, `abr undrain` | Section 3.16 |
 | `abr neighbor shut DOMAIN`, `abr neighbor open DOMAIN` | T22 |
-| `abr reload` | Reads lists, preferences and trust files again and judges every stored route again |
+| `abr reload` | Reads import and export lists, `prefer`, trust files, grants and `domain_key` again and judges every stored route again. All of it or nothing: if a file is wrong, or another key was changed, the gateway goes on with what it had and the command says why |
 | `abr decode [HEX or -]` | Prints a message field by field |
 | `abr key new`, `abr grant issue`, `abr grant show` | Key and grant files |
 | `abr lab gen`, `abr lab up`, `abr lab down`, `abr lab status` | With `--backend local` or `--backend clab` |
@@ -1432,13 +1432,15 @@ Expected look of the most used output:
 
 ```
 $ abr show routes
-     Capability                            Via            Path (nearest first)         Pref  Safe  Age   Note
- *>  netops.example/change.apply           east.example   east.example                 200   no    4 s
- *   netops.example/change.apply           hub.example    hub.example east.example     100   no    4 s
- !   netops.example/change.apply.srlinux   rogue.example  rogue.example                                  grant_unknown_key
+     Capability                           Via            Path (nearest first)      Pref  Safe  Age  Note
+ *>  netops.example/change.apply          east.example   east.example              200   no    4 s
+ *   netops.example/change.apply          hub.example    hub.example east.example  100   no    4 s
+ !   netops.example/change.apply.srlinux  rogue.example  rogue.example                              grant_unknown_key
 ```
 
-The admin API is HTTP with JSON on the unix socket: `GET /summary`, `/routes`, `/route/<capability>`, `/catalog`, and `POST /drain`, `/undrain`, `/neighbor`, `/reload`, `/lab`. The CLI is only a client of it.
+The admin API is HTTP with JSON on the unix socket: `GET /summary`, `/routes`, `/route/<capability>`, `/catalog`, and `POST /drain`, `/undrain`, `/neighbor`, `/reload`, `/lab`. The CLI is only a client of it. It finds the socket with `--socket` or `ABR_ADMIN_SOCKET`, otherwise at `/run/abr/admin.sock`. Paths in the API start with the origin, as on the wire and in the event log; the CLI turns them around.
+
+What the operator changes with `drain`, `undrain`, `shut` and `open` is not written down anywhere. After a restart a gateway follows its file again.
 
 ### 4.13 Event log and run records
 
@@ -1710,7 +1712,8 @@ The routing core, the heart of the project:
 | `next_update(domain) -> Update or None` | What to send to this neighbor now (Section 3.17). Called until it returns None |
 | `on_change(domain)` | Callback: there may be something to send |
 | `best_for(capability) -> Best or None` | Longest match, for the first gateway |
-| `best_exact(name) -> Best or None` | What `abr show route` prints |
+| `best_exact(name) -> Best or None` | The choice for one name |
+| `candidates() -> list` | Every stored route with its preference, and whether it is best, blocked or refused. What `abr show` prints |
 | `best_to(name, origin) -> Best or None` | For follow-ups, and for every gateway after the first |
 | `open_to(domain, name, via) -> bool` | Whether this neighbor may know and use our way through `via` (Section 3.15) |
 | `catalog()` | All names with a valid route now, with their safe flag |

@@ -6,7 +6,7 @@ from itertools import combinations
 import pytest
 from vectors import NAMESPACE, ORIGIN, PRIVATE
 
-from abr.core.checks import Context, CoreConfig, Mode, Policy, allows, judge
+from abr.core.checks import Context, CoreConfig, Mode, Policy, allows, judge, outcomes
 from abr.core.reasons import Reason
 from abr.crypto.grant import Grant, issue
 from abr.crypto.keys import KeyStore, private_from_seed, public_bytes
@@ -138,6 +138,19 @@ GRANTS, SIGNATURES, SHAPE = set(CODES[6:15]), set(CODES[15:18]), set(CODES[18:])
 def test_a_switch_skips_its_own_checks_and_no_other(settings, skipped, reason):
     result = verdict(reason, **settings)
     assert result == (None if reason in skipped else (reason, AT_FAULT.get(reason, "")))
+    config = CoreConfig(NOC, PRIVATE[NOC], {}, **settings)
+    shown = outcomes(result and result[0], config)
+    assert {code for code, outcome in shown.items() if outcome == "off"} == skipped
+
+
+def test_what_became_of_each_check():
+    config = CoreConfig(NOC, PRIVATE[NOC], {})
+    assert outcomes(None, config) == dict.fromkeys(CODES, "passed")
+    shown = outcomes(R.GRANT_TOO_SPECIFIC, config)
+    assert list(shown) == CODES
+    assert list(shown.values()) == ["passed"] * 13 + ["failed"] + ["not reached"] * 6
+    shown = outcomes(R.DIRECTION_MISMATCH, replace(config, mode=Mode.ORIGIN))
+    assert list(shown.values()) == ["passed"] * 15 + ["off"] * 3 + ["failed", "not reached"]
 
 
 @pytest.mark.parametrize(

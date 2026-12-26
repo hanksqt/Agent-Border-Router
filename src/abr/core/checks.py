@@ -79,6 +79,19 @@ def allows(entries: Iterable[str], capability: Capability) -> bool:
     )
 
 
+def outcomes(refused: Reason | None, config: CoreConfig) -> dict[Reason, str]:
+    """What became of each check on a route that ended like this, for the operator."""
+    codes = list(Reason)
+    off = {
+        *(codes[6:15] if config.mode is Mode.OFF else ()),
+        *(codes[15:18] if config.mode is not Mode.PATH else ()),
+        *(codes[18:] if not config.leak_check else ()),
+    }
+    last = codes.index(refused) if refused else len(codes)
+    ends = ["passed"] * last + ["failed"] + ["not reached"] * len(codes)
+    return {code: "off" if code in off else end for code, end in zip(codes, ends, strict=False)}
+
+
 def judge(route: Route, neighbor: str, context: Context) -> tuple[Reason, str] | None:
     """Why the route is refused, and for codes 16 to 18 the domain at fault. None: it is good."""
     config, now = context.config, context.now

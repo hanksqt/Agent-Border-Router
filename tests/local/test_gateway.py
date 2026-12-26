@@ -5,12 +5,10 @@ import json
 import signal
 import socket
 import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 import yaml
-from lab import APPLY, DIAG, Lab, host, lan
+from lab import ABR, APPLY, DIAG, Lab, host, lan
 from sessions import EAST, HUB, NOC, PORT, address, until
 from stage import error_of, message, rpc
 
@@ -19,8 +17,6 @@ from abr.core.checks import Mode
 from abr.dataplane.errors import Code
 from abr.gateway import Gateway
 from abr.session.fsm import State
-
-ABR = Path(sys.executable).with_name("abr")
 
 
 @pytest.fixture

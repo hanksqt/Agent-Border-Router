@@ -47,6 +47,11 @@ async def test_two_gateways_come_up_and_send_each_other_end_of_rib(certificates)
             assert gateway.writer(neighbor).get_extra_info("peername")[0] == address(neighbor)
             tls = gateway.writer(neighbor).get_extra_info("ssl_object")
             assert (tls.version(), tls.selected_alpn_protocol()) == ("TLSv1.3", "abrp/1")
+            status = gateway.manager.status(neighbor)
+            assert status.state is State.ESTABLISHED
+            assert 0 < status.seconds < 1
+            # OPEN, KEEPALIVE and the End-of-RIB
+            assert (status.received, status.sent) == (3, 3)
         print(f"ESTABLISHED after {took:.2f} s")
 
 

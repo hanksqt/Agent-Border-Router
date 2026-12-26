@@ -1,15 +1,20 @@
 """The commands an operator types. Every phase adds its own."""
 
 import base64
+import json
 import re
+import threading
 import time
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler
+from socketserver import UnixStreamServer
 
 import pytest
 from typer.testing import CliRunner
 from vectors import AT_NOC, DATA, OCTETS
 
-from abr.cli import app
+from abr.cli import ADMIN_SOCKET, app
+from abr.config import GatewayConfig
 from abr.crypto.grant import Grant, check, issue, parse
 from abr.crypto.keys import KeyStore, load_private, new_key, public_bytes
 from abr.names import Capability
@@ -230,3 +235,214 @@ def test_wrong_input_gives_one_line_and_exit_code_1_or_2(abr, tmp_path, monkeypa
     assert "Traceback" not in done.output
     assert done.exception is None or isinstance(done.exception, SystemExit)
     assert not (tmp_path / "x.grant").exists()
+
+
+# The commands for a running gateway. How they work with a real one is in tests/local/test_admin.py
+
+
+@pytest.fixture
+def gateway(tmp_path, monkeypatch):
+    """An admin API that gives one prepared answer, and remembers what it was asked."""
+
+    class Api(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            self.server.asked.append((self.command, self.path, json.loads(body or "{}")))
+            code, answer = self.server.answer
+            answer = json.dumps(answer).encode() if isinstance(answer, dict) else answer
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(answer)))
+            self.end_headers()
+            self.wfile.write(answer)
+
+        do_POST = do_GET
+
+        def log_message(self, *args):
+            pass
+
+    with UnixStreamServer(str(tmp_path / "admin.sock"), Api) as server:
+        server.asked = []
+        monkeypatch.setenv("ABR_ADMIN_SOCKET", str(tmp_path / "admin.sock"))
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,))
+        thread.start()
+        yield server
+        server.shutdown()
+        thread.join()
+
+
+def route(name, via, path, preference, **more):
+    return {
+        "capability": f"netops.example/{name}",
+        "via": f"{via}.example",
+        "path": [f"{domain}.example" for domain in path],
+        "preference": preference,
+        "safe": False,
+        "age": 4.9,
+        "best": False,
+        "blocked": False,
+        "reason": None,
+        "who": None,
+        **more,
+    }
+
+
+ROUTES = [
+    route("change.apply", "east", ["east"], 200, best=True),
+    route("change.apply", "hub", ["east", "hub"], 100),
+    route("change.apply.srlinux", "rogue", ["rogue"], 300, reason="grant_unknown_key"),
+]
+# As in Section 4.12 of the spec
+SHOWN = """\
+     Capability                           Via            Path (nearest first)      Pref  Safe  Age  Note
+ *>  netops.example/change.apply          east.example   east.example              200   no    4 s
+ *   netops.example/change.apply          hub.example    hub.example east.example  100   no    4 s
+ !   netops.example/change.apply.srlinux  rogue.example  rogue.example                              grant_unknown_key
+"""  # noqa: E501
+
+
+def test_show_routes_looks_as_in_the_spec(abr, gateway):
+    gateway.answer = 200, {"routes": ROUTES}
+    assert abr("show", "routes").output == SHOWN
+    assert gateway.asked == [("GET", "/routes", {})]
+
+
+UNUSABLE = """\
+     Capability                Via           Path (nearest first)  Pref  Safe  Age      Note
+ -   netops.example/diag.path  hub.example   hub.example           100   yes   1:02:05  blocked
+ !   netops.example/diag.path  west.example  west.example                               no_key (west.example)
+"""  # noqa: E501
+
+
+def test_show_routes_with_a_blocked_neighbor_a_bad_hop_and_a_safe_name(abr, gateway):
+    routes = [
+        route("diag.path", "hub", ["hub"], 100, blocked=True, safe=True, age=3725),
+        route("diag.path", "west", ["west"], 200, reason="no_key", who="west.example"),
+    ]
+    gateway.answer = 200, {"routes": routes}
+    assert abr("show", "routes").output == UNUSABLE
+
+
+def test_show_routes_without_any(abr, gateway):
+    gateway.answer = 200, {"routes": []}
+    assert abr("show", "routes").output.split()[0] == "Capability"
+
+
+GRANT = {
+    "serial": 7,
+    "not_before": 1_800_000_000,
+    "not_after": 1_800_086_400,
+    "namespace": "netops.example",
+    "prefix": "change.apply",
+    "max_extra": 1,
+    "origin": "east.example",
+    "key_id": "10ba682c8ad13513",
+}
+
+
+def detailed(checks, **more):
+    return route("change.apply", "hub", ["east", "hub"], 100, **more) | {
+        "directions": ["up", "down"],
+        "lifetime": 60,
+        "card_digest": "ab" * 32,
+        "grant": GRANT,
+        "checks": dict(zip(CHECKS, checks, strict=True)),
+    }
+
+
+CHECKS = [f"check_{number}" for number in range(1, 21)]
+
+
+def test_show_route_prints_every_field_of_every_candidate(abr, gateway):
+    refused = ["passed"] * 6 + ["off"] * 9 + ["failed"] + ["not reached"] * 4
+    routes = [
+        detailed(["passed"] * 20, blocked=True, safe=True),
+        detailed(refused, reason="no_key", who="hub.example") | {"grant": None},
+    ]
+    gateway.answer = 200, {"routes": routes}
+    assert (
+        abr("show", "route", "netops.example/change.apply").output
+        == f"""\
+- via hub.example, blocked, preference 100, safe yes, age 4 s of 60 s
+  path:         hub.example down, east.example up
+  grant:        netops.example/change.apply
+  extra labels: 1
+  origin:       east.example
+  valid from:   2027-01-15 08:00:00 UTC
+  valid until:  2027-01-16 08:00:00 UTC
+  serial:       7
+  key id:       10ba682c8ad13513
+  card digest:  {"ab" * 32}
+  checks:       all passed
+
+! via hub.example, preference 100, safe no, age 4 s of 60 s
+  path:         hub.example down, east.example up
+  grant:        malformed
+  card digest:  {"ab" * 32}
+  checks:       1 to 6 passed, 7 to 15 off, 16 check_16 failed, 17 to 20 not reached
+"""
+    )
+    assert gateway.asked == [("GET", "/route/netops.example/change.apply", {})]
+
+
+def test_show_route_does_not_ask_for_something_that_is_no_name(abr, gateway):
+    done = abr("show", "route", "netops.example/x?y=/../catalog")
+    assert (done.exit_code, gateway.asked) == (1, [])
+    assert done.stderr.startswith("error: not a capability: ")
+
+
+@pytest.mark.parametrize(
+    ("seconds", "shown"),
+    [(0.9, "0 s"), (119.9, "119 s"), (120, "0:02:00"), (90_061, "1 day, 1:01:01")],
+)
+def test_show_summary(abr, gateway, seconds, shown):
+    numbers = {"received": 11, "sent": 22, "accepted": 3, "refused": 4}
+    hub = {"domain": "hub.example", "local_role": "customer", "state": "established"}
+    gateway.answer = (
+        200,
+        {"domain": "noc.example", "neighbors": [hub | numbers | {"seconds": seconds}]},
+    )
+    header, line = abr("show", "summary").output.splitlines()
+    assert header.startswith("Neighbor     We are    State        For")
+    assert line.split("  ", 3)[3].split() == [*shown.split(), "11", "22", "3", "4"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "asked"),
+    [
+        (["drain"], ("/drain", {"capability": None})),
+        (["undrain", "netops.example/x"], ("/undrain", {"capability": "netops.example/x"})),
+        (["reload"], ("/reload", {})),
+    ],
+)
+def test_what_changes_something_is_a_post(abr, gateway, argv, asked):
+    gateway.answer = 200, {"capabilities": ["a.example/x", "b.example/y"]}
+    prefix = "changed: " if argv == ["reload"] else ""
+    assert abr(*argv).output == f"{prefix}a.example/x\n{prefix}b.example/y\n"
+    assert gateway.asked == [("POST", *asked)]
+
+
+@pytest.mark.parametrize(
+    ("answer", "says"),
+    [
+        ((404, {"error": "no such thing"}), "error: no such thing\n"),
+        (
+            (500, b"Internal Server Error"),
+            "error: the gateway could not do that, its own output says why\n",
+        ),
+    ],
+)
+def test_an_error_of_the_gateway_is_one_line(abr, gateway, answer, says):
+    gateway.answer = answer
+    done = abr("reload")
+    assert (done.exit_code, done.stderr, done.stdout) == (1, says, "")
+
+
+def test_the_socket_can_be_named_on_the_command_line(abr, gateway, monkeypatch):
+    place = gateway.server_address
+    monkeypatch.setenv("ABR_ADMIN_SOCKET", "/nowhere")
+    gateway.answer = 200, {"capabilities": []}
+    assert abr("reload", "--socket", place).output == "nothing changed\n"
+
+
+def test_without_a_name_it_is_the_socket_of_the_configuration():
+    assert GatewayConfig.model_fields["admin_socket"].default == ADMIN_SOCKET

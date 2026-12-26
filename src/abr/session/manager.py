@@ -59,6 +59,16 @@ class ManagerConfig:
     on_down: Callable[[str], None] = lambda domain: None  # after the core knows it
 
 
+@dataclass(frozen=True, slots=True)
+class Status:
+    """A session as the operator sees it."""
+
+    state: State
+    seconds: float  # in this state
+    received: int  # messages since the gateway started
+    sent: int
+
+
 class Core(Protocol):
     """What a session needs from the routing core."""
 
@@ -81,6 +91,11 @@ class _Peer:
         self.writer: asyncio.StreamWriter | None = None
         self.tasks: set[asyncio.Task[None]] = set()  # the dial, or the two loops
         self.work = asyncio.Event()  # there may be something to send
+        self.received = self.sent = 0  # messages
+
+    def send(self, writer: asyncio.StreamWriter, message: Message) -> None:
+        writer.write(encode(message))
+        self.sent += 1
 
 
 class SessionManager:
@@ -111,6 +126,11 @@ class SessionManager:
 
     def state(self, domain: str) -> State:
         return self._peers[domain].fsm.state
+
+    def status(self, domain: str) -> Status:
+        peer = self._peers[domain]
+        seconds = time.monotonic() - peer.fsm.since
+        return Status(peer.fsm.state, seconds, peer.received, peer.sent)
 
     def shut(self, domain: str) -> None:
         """Ends the session. The neighbor stays down until open()."""
@@ -205,6 +225,7 @@ class SessionManager:
             message = decode_body(kind, await reader.readexactly(length - HEADER_OCTETS))
         except (WireError, UnusableRoute) as error:
             message = error
+        peer.received += 1
         self._perform(peer, peer.fsm.received(message))
 
     async def _write(self, peer: _Peer, writer: asyncio.StreamWriter) -> None:
@@ -213,7 +234,7 @@ class SessionManager:
             await peer.work.wait()
             peer.work.clear()
             return
-        writer.write(encode(update))
+        peer.send(writer, update)
         peer.fsm.sending()  # this and sent() only put things off, so the timer can stay as it is
         await writer.drain()
         peer.fsm.sent()
@@ -227,7 +248,7 @@ class SessionManager:
                     case Dial():
                         self._start(self._dial(peer), peer)
                     case Send(message) if peer.writer:
-                        peer.writer.write(encode(message))
+                        peer.send(peer.writer, message)
                     case Close(why) | Reset(why):
                         for task in peer.tasks:
                             task.cancel()

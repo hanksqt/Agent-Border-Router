@@ -93,6 +93,11 @@ class Asked:
     notes: Notes | None = None  # only at the first and at the origin gateway
 
 
+def catalog(core: RoutingCore) -> dict[str, object]:
+    """Every capability with a route now, as JSON."""
+    return {"capabilities": [{"name": str(name), "safe": safe} for name, safe in core.catalog()]}
+
+
 class Forwarder:
     def __init__(
         self,
@@ -155,8 +160,7 @@ class Forwarder:
             self._client(request)
         except Failed:
             return Response(status_code=403)
-        names = [{"name": str(name), "safe": safe} for name, safe in self._core.catalog()]
-        return JSONResponse({"capabilities": names})
+        return JSONResponse(catalog(self._core))
 
     # Who asks, and for what
 

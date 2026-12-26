@@ -9,14 +9,16 @@ import sys
 import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from itertools import groupby
 from pathlib import Path
-from typing import Annotated, Protocol
+from typing import Annotated, Any, Protocol
 
 import typer
 
 from abr.crypto import grant as grants
 from abr.crypto import keys
+from abr.names import Capability
 from abr.wire import codec
 from abr.wire.messages import Direction, Message, Notification, Open, Role, Route, Update
 
@@ -28,6 +30,10 @@ app = typer.Typer(
 )
 key = typer.Typer(help="Ed25519 signing keys.", no_args_is_help=True)
 grant = typer.Typer(help="Grants: who may announce which capability.", no_args_is_help=True)
+show = typer.Typer(help="What a running gateway knows.", no_args_is_help=True)
+neighbor = typer.Typer(help="Sessions of a running gateway.", no_args_is_help=True)
+app.add_typer(show, name="show")
+app.add_typer(neighbor, name="neighbor")
 app.add_typer(key, name="key")
 app.add_typer(grant, name="grant")
 
@@ -87,6 +93,196 @@ def agent(
     _serve(service)
 
 
+# A running gateway: every command asks its admin API and prints the answer
+
+ADMIN_SOCKET = Path("/run/abr/admin.sock")  # as in gateway.yaml
+Socket = Annotated[
+    Path, typer.Option(envvar="ABR_ADMIN_SOCKET", help="The admin socket of the gateway.")
+]
+OurCapability = Annotated[str | None, typer.Argument(help="One of our own. Default: all of them.")]
+KnownNeighbor = Annotated[str, typer.Argument(help="The domain of a neighbor.")]
+
+
+def _ask(socket: Path, method: str, path: str, **body: str | None) -> dict[str, Any]:
+    import httpx  # here, so that all other commands start faster
+
+    there = httpx.HTTPTransport(uds=str(socket))
+    with httpx.Client(transport=there, base_url="http://abr", trust_env=False) as client:
+        try:
+            response = client.request(method, path, json=body)
+        except httpx.TransportError as error:
+            raise OSError(f"no gateway answers at {socket}: {error}") from None
+    if response.is_server_error:
+        raise OSError("the gateway could not do that, its own output says why")
+    answer: dict[str, Any] = response.json()
+    if response.is_error:
+        raise ValueError(answer["error"])
+    return answer
+
+
+@show.command("summary")
+def show_summary(socket: Socket = ADMIN_SOCKET) -> None:
+    """One line for each neighbor. The messages are counted since the gateway started."""
+    with _one_line_errors():
+        header = ["Neighbor", "We are", "State", "For", "In", "Out", "Accepted", "Refused"]
+        numbers = ("received", "sent", "accepted", "refused")
+        rows = [
+            [one["domain"], one["local_role"], one["state"], _span(one["seconds"])]
+            + [one[number] for number in numbers]
+            for one in _ask(socket, "GET", "/summary")["neighbors"]
+        ]
+        _table(header, rows)
+
+
+@show.command("routes")
+def show_routes(socket: Socket = ADMIN_SOCKET) -> None:
+    """All routes: *> best, * usable, - its neighbor is blocked for a while, ! refused."""
+    with _one_line_errors():
+        header = ["", "Capability", "Via", "Path (nearest first)", "Pref", "Safe", "Age", "Note"]
+        rows = []
+        for one in _ask(socket, "GET", "/routes")["routes"]:
+            start = [f" {_mark(one):2}", one["capability"], one["via"], " ".join(one["path"][::-1])]
+            if one["reason"]:
+                rows.append([*start, "", "", "", _reason(one)])
+            else:
+                note = "blocked" if one["blocked"] else ""
+                rows.append([*start, one["preference"], _yes(one["safe"]), _span(one["age"]), note])
+        _table(header, rows)
+
+
+@show.command("route")
+def show_route(
+    capability: Annotated[str, typer.Argument(help="Its full name.")],
+    socket: Socket = ADMIN_SOCKET,
+) -> None:
+    """Everything about every route for one capability. The checks are those of Section 3.13."""
+    with _one_line_errors():
+        found = _ask(socket, "GET", f"/route/{Capability.parse(capability)}")["routes"]
+        for number, one in enumerate(found):
+            if number:
+                typer.echo()
+            _show_candidate(one)
+
+
+@show.command("catalog")
+def show_catalog(socket: Socket = ADMIN_SOCKET) -> None:
+    """What our own clients can reach now."""
+    with _one_line_errors():
+        names = _ask(socket, "GET", "/catalog")["capabilities"]
+        _table(["Capability", "Safe"], [[one["name"], _yes(one["safe"])] for one in names])
+
+
+@app.command()
+def drain(capability: OurCapability = None, socket: Socket = ADMIN_SOCKET) -> None:
+    """Take a capability back before its agent stops. What is under way goes on."""
+    _show_names(socket, "/drain", capability)
+
+
+@app.command()
+def undrain(capability: OurCapability = None, socket: Socket = ADMIN_SOCKET) -> None:
+    """Announce it again."""
+    _show_names(socket, "/undrain", capability)
+
+
+def _show_names(socket: Path, path: str, capability: str | None) -> None:
+    with _one_line_errors():
+        names = _ask(socket, "POST", path, capability=capability)["capabilities"]
+        typer.echo("\n".join(names) or "nothing")
+
+
+@neighbor.command("shut")
+def neighbor_shut(domain: KnownNeighbor, socket: Socket = ADMIN_SOCKET) -> None:
+    """End the session, until `abr neighbor open`."""
+    _show_state(socket, domain, "shut")
+
+
+@neighbor.command("open")
+def neighbor_open(domain: KnownNeighbor, socket: Socket = ADMIN_SOCKET) -> None:
+    """Allow the session again, and dial at once if that is our side's job."""
+    _show_state(socket, domain, "open")
+
+
+def _show_state(socket: Path, domain: str, action: str) -> None:
+    with _one_line_errors():
+        state = _ask(socket, "POST", "/neighbor", domain=domain, action=action)["state"]
+        typer.echo(f"{domain}: {state}")
+
+
+@app.command()
+def reload(socket: Socket = ADMIN_SOCKET) -> None:
+    """Read lists, preferences, trust files, grants and the signing key again."""
+    with _one_line_errors():
+        names = _ask(socket, "POST", "/reload")["capabilities"]
+        typer.echo("\n".join(f"changed: {name}" for name in names) or "nothing changed")
+
+
+def _show_candidate(one: dict[str, Any]) -> None:
+    blocked = "blocked, " if one["blocked"] else ""
+    typer.echo(
+        f"{_mark(one)} via {one['via']}, {blocked}preference {one['preference']}, "
+        f"safe {_yes(one['safe'])}, age {_span(one['age'])} of {one['lifetime']} s"
+    )
+    hops = zip(one["path"], one["directions"], strict=True)
+    path = ", ".join(f"{domain} {direction}" for domain, direction in reversed([*hops]))
+    rows: list[tuple[str, object]] = [("path", path or "our own agent")]
+    if granted := one["grant"]:
+        key_id = bytes.fromhex(granted.pop("key_id"))
+        (_, granted_name), *others = _grant_rows(grants.Grant(**granted, key_id=key_id))
+        rows += [("grant", granted_name), *others]
+    else:
+        rows.append(("grant", "malformed"))
+    _show([*rows, ("card digest", one["card_digest"]), ("checks", _checks(one["checks"]))], 2)
+
+
+def _checks(outcomes: dict[str, str]) -> str:
+    """The numbers are those of Section 3.13."""
+    if not outcomes:
+        return "none, it is our own"
+    if set(outcomes.values()) == {"passed"}:
+        return "all passed"
+    parts, first = [], 1
+    for outcome, group in groupby(outcomes, key=lambda name: outcomes[name]):
+        names = list(group)
+        last = first + len(names) - 1
+        which = f"{first} {names[0]}" if first == last else f"{first} to {last}"
+        parts.append(f"{which} {outcome}")
+        first = last + 1
+    return ", ".join(parts)
+
+
+def _mark(one: dict[str, Any]) -> str:
+    if one["reason"]:
+        return "!"
+    if one["blocked"]:
+        return "-"
+    return "*>" if one["best"] else "*"
+
+
+def _reason(one: dict[str, Any]) -> str:
+    return f"{one['reason']} ({one['who']})" if one["who"] else one["reason"]
+
+
+def _yes(value: bool) -> str:
+    return "yes" if value else "no"
+
+
+def _span(seconds: float) -> str:
+    whole = int(seconds)
+    return f"{whole} s" if whole < 120 else str(timedelta(seconds=whole))
+
+
+def _table(header: list[str], rows: list[list[Any]]) -> None:
+    """Columns as wide as they have to be, two spaces apart."""
+    lines = [header, *([str(cell) for cell in row] for row in rows)]
+    widths = [max(map(len, column)) for column in zip(*lines, strict=True)]
+    for line in lines:
+        cells = (f"{cell:{width}}" for cell, width in zip(line, widths, strict=True))
+        typer.echo("  ".join(cells).rstrip())
+
+
+# Files
+
+
 @key.command("new")
 def key_new(file: Annotated[Path, typer.Argument(help="Where to write the private key.")]) -> None:
     """Create a signing key. Prints the public key for the trust files of the others."""
@@ -138,7 +334,7 @@ def grant_issue(
 def grant_show(file: Annotated[Path, typer.Argument(help="A grant file.")]) -> None:
     """Print the fields of a grant."""
     with _one_line_errors():
-        _show(_grant_rows(file.read_bytes()))
+        _show([*_grant_rows(grants.parse(file.read_bytes())), UNCHECKED])
 
 
 @app.command()
@@ -211,16 +407,18 @@ def _show_route(route: Route) -> None:
         typer.echo(f"       key id {hop.key_id.hex()}")
         typer.echo(f"       signature {hop.signature.hex()}")
     try:
-        grant_rows = _grant_rows(route.grant)
+        shown = grants.parse(route.grant)
     except ValueError:
         _show([("grant", f"{len(route.grant)} octets, malformed")], 2)
     else:
         _show([("grant", f"{len(route.grant)} octets")], 2)
-        _show(grant_rows, 4)
+        _show([*_grant_rows(shown), UNCHECKED], 4)
 
 
-def _grant_rows(blob: bytes) -> list[tuple[str, object]]:
-    shown = grants.parse(blob)
+UNCHECKED = ("signature", "not checked, that takes the trust anchor of the namespace")
+
+
+def _grant_rows(shown: grants.Grant) -> list[tuple[str, object]]:
     return [
         ("capability", f"{shown.namespace}/{shown.prefix}"),
         ("extra labels", shown.max_extra),
@@ -229,7 +427,6 @@ def _grant_rows(blob: bytes) -> list[tuple[str, object]]:
         ("valid until", _utc(shown.not_after)),
         ("serial", shown.serial),
         ("key id", shown.key_id.hex()),
-        ("signature", "not checked, that takes the trust anchor of the namespace"),
     ]
 
 

@@ -7,6 +7,7 @@ from network import EAST, HUB, KEYS, LAB, NOC, WEST, Network, make_core, offer, 
 from vectors import AT_HUB, ORIGIN
 
 from abr.core.checks import Mode, Policy
+from abr.core.reasons import Reason
 from abr.crypto.keys import KeyStore
 from abr.names import Capability
 from abr.wire.messages import Hop, Role, Route, Update
@@ -273,3 +274,70 @@ def test_a_new_export_list_reaches_the_neighbors():
     change(hub, neighbors=neighbors)
     [update] = updates(hub, NOC)
     assert update.route.capability == APPLY
+
+
+# What the operator sees
+
+
+def seen(network, domain):
+    """Each stored route: its name without the namespace, and what is said about it."""
+    return [
+        (
+            route.route.capability.name,
+            route.via.partition(".")[0],
+            [hop.domain.partition(".")[0] for hop in route.route.path],
+            route.preference,
+            route.best,
+        )
+        for route in network[domain].candidates()
+    ]
+
+
+def test_every_stored_route_the_best_of_each_name_first():
+    network = lab()
+    assert seen(network, NOC) == [
+        ("change.apply", "east", ["east"], 200, True),
+        ("change.apply", "hub", ["east", "hub"], 100, False),
+        ("diag.path", "hub", ["hub"], 100, True),
+        ("host.isolate", "hub", ["west", "hub"], 100, True),
+        ("ioc.lookup", "hub", ["hub"], 100, True),
+    ]
+    assert seen(network, EAST)[0] == ("change.apply", "east", [], 1000, True)
+    assert not any(route.blocked or route.refused for route in network[NOC].candidates())
+
+
+def test_what_is_wrong_with_a_route_is_shown_too():
+    network = lab()
+    policy = Policy(Role.CUSTOMER, imports=("netops.example/",), exports=("*",), prefer=7)
+    neighbors = network[NOC].config.neighbors | {HUB: policy}
+    network[NOC].reconfigure(replace(network[NOC].config, neighbors=neighbors), KEYS)
+    network[NOC].block(EAST, 5)
+    shown = {(str(c.route.capability), c.via): c for c in network[NOC].candidates()}
+    apply = [c for (name, _), c in shown.items() if name.endswith("change.apply")]
+    assert [(c.via, c.best, c.blocked, c.preference) for c in apply] == [
+        (HUB, True, False, 107),
+        (EAST, False, True, 200),
+    ]
+    lookup = shown["secops.example/ioc.lookup", HUB]
+    assert (lookup.refused, lookup.best) == ((Reason.POLICY_DENIED, ""), False)
+
+
+def test_the_order_is_best_then_usable_by_rank_then_refused():
+    paths = {  # each neighbor, what it is to us, and the domains before it
+        "refused": (CUSTOMER, [NOC]),  # a loop
+        "blocked": (CUSTOMER, []),
+        "far": (PEER, ["x.example"]),
+        "provider": (PROVIDER, []),
+        "z": (PEER, []),
+        "y": (PEER, []),
+        "best": (PEER, []),
+    }
+    relations = {f"{name}.example": role for name, (role, _) in paths.items()}
+    core = make_core(NOC, relations, mode=Mode.OFF, leak_check=False)
+    for name, (_, before) in paths.items():
+        core.neighbor_up(f"{name}.example")
+        hops = tuple(Hop(domain, 0, b"", b"") for domain in [*before, f"{name}.example"])
+        core.received(f"{name}.example", Update(route=Route(APPLY, ORIGIN, hops, b"")))
+    core.block("blocked.example", 5)
+    shown = [one.via.removesuffix(".example") for one in core.candidates()]
+    assert shown == ["best", "blocked", "y", "z", "far", "provider", "refused"]

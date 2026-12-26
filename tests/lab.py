@@ -3,6 +3,8 @@
 import asyncio
 import base64
 import json
+import os
+import sys
 import time
 from pathlib import Path
 
@@ -14,13 +16,14 @@ from vectors import PRIVATE
 
 from abr.agent.server import LabAgent
 from abr.config import AgentConfig, load
+from abr.crypto import keys
 from abr.crypto.grant import Grant, issue
-from abr.crypto.keys import public_bytes, save_private
 from abr.gateway import Gateway
 from abr.names import Capability
 from abr.pki import client_context
 from abr.transport import ByAddress, Place
 
+ABR = Path(sys.executable).with_name("abr")
 APPLY, DIAG = "netops.example/change.apply", "netops.example/diag.path"
 LOOKUP = "secops.example/ioc.lookup"
 OFFERS = {EAST: {APPLY: False}, WEST: {APPLY: False, DIAG: True}, HUB: {DIAG: True, LOOKUP: True}}
@@ -46,7 +49,7 @@ class Lab:
         write(folder / "anchors.yaml", {name: [_public(key)] for name, key in OWNERS.items()})
         for domain in domains:
             (folder / domain).mkdir()
-            save_private(folder / domain / "domain.key", PRIVATE[domain])
+            keys.save_private(folder / domain / "domain.key", PRIVATE[domain])
             write(self.file(domain), self._gateway(domain))
             write(self.file(domain, "agent"), self._agent(domain))
 
@@ -61,13 +64,29 @@ class Lab:
         own = self.certificates / "ca" / name
         return {"certificate": own / "cert.pem", "key": own / "key.pem", "ca": own / "ca.pem"}
 
-    def _grant(self, domain, name):
+    def grant(self, domain, name, serial=1):
+        """Writes a grant, and says where."""
         name, now = Capability.parse(name), int(time.time())
         file = self.folder / domain / f"{name.name}.grant"
         limits = (now - 60, now + 3600)
-        grant = Grant(1, *limits, name.namespace, name.name, 1, domain)
+        grant = Grant(serial, *limits, name.namespace, name.name, 1, domain)
         file.write_bytes(issue(OWNERS[name.namespace], grant))
         return file
+
+    def new_key(self, domain):
+        """Another signing key for this domain, next to the old one in the trust file. Its ID."""
+        private, own = keys.new_key(), self.folder / domain
+        keys.save_private(own / "new.key", private)
+        trusted = {d: [_public(PRIVATE[d])] for d in NUMBER}
+        trusted[domain].append(_public(private))
+        write(self.folder / "domains.yaml", trusted)
+        self.change(domain, domain_key=str(own / "new.key"))
+        return keys.key_id(keys.public_bytes(private))
+
+    def key_ids(self, domain, name):
+        """Which key signed each hop of the best route."""
+        best = self.gateway(domain).core.best_exact(Capability.parse(name))
+        return {hop.domain: hop.key_id for hop in best.route.path}
 
     def _gateway(self, domain):
         own = self.folder / domain
@@ -77,7 +96,7 @@ class Lab:
             "url": f"https://{host(domain)}:9443/",
             "server_name": f"agent.{domain}",
             "capabilities": [
-                {"name": name, "grant": self._grant(domain, name), "safe": safe}
+                {"name": name, "grant": self.grant(domain, name), "safe": safe}
                 for name, safe in OFFERS.get(domain, {}).items()
             ],
         }
@@ -168,6 +187,22 @@ class Lab:
             timeout=20,
         )
 
+    def admin(self, domain):
+        """The admin API of a gateway, without the command line."""
+        there = httpx.AsyncHTTPTransport(uds=str(self.folder / domain / "admin.sock"))
+        return httpx.AsyncClient(transport=there, base_url="http://abr", trust_env=False)
+
+    async def abr(self, domain, *argv):
+        """The command an operator types: exit code, output and errors."""
+        socket = str(self.folder / domain / "admin.sock")
+        pipe = asyncio.subprocess.PIPE
+        environment = os.environ | {"ABR_ADMIN_SOCKET": socket}
+        done = await asyncio.create_subprocess_exec(
+            ABR, *map(str, argv), stdout=pipe, stderr=pipe, env=environment
+        )
+        out, err = await done.communicate()
+        return done.returncode, out.decode(), err.decode()
+
     def events(self, domain, *names):
         return [event for event in self._lines(domain, "events") if event["ev"] in names]
 
@@ -185,4 +220,4 @@ def write(file, tree):
 
 
 def _public(private):
-    return base64.b64encode(public_bytes(private)).decode()
+    return base64.b64encode(keys.public_bytes(private)).decode()

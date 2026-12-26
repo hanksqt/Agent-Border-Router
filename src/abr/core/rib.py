@@ -14,8 +14,8 @@ from abr.names import Capability
 from abr.wire.codec import UnusableRoute
 from abr.wire.messages import MAX_HOPS, SAFE, Direction, Origin, Role, Route, Update
 
-# By what we are to the neighbor. Our own agents come before all of them
-PREFERENCE = {Role.PROVIDER: 300, Role.PEER: 200, Role.CUSTOMER: 100}
+PREFERENCE = {Role.PROVIDER: 300, Role.PEER: 200, Role.CUSTOMER: 100}  # by what we are to them
+OWN = 1000  # preference of our own agents
 LEAVES = {
     Role.PROVIDER: Direction.DOWN,
     Role.PEER: Direction.LATERAL,
@@ -56,7 +56,19 @@ class Best:
     @property
     def safe(self) -> bool:
         """A request can be repeated without harm. The origin signs this."""
-        return bool(self.route.origin.flags & SAFE)
+        return self.route.origin.safe
+
+
+@dataclass(frozen=True, slots=True)
+class Candidate:
+    """A stored route as the operator sees it."""
+
+    via: str
+    route: Route
+    preference: int
+    best: bool = True
+    blocked: bool = False
+    refused: tuple[Reason, str] | None = None
 
 
 class _Session:
@@ -217,6 +229,22 @@ class RoutingCore:
         """Every name with a valid route now, and whether it is safe."""
         return [(name, self._best[name].safe) for name in sorted(self._best, key=str)]
 
+    def candidates(self) -> list[Candidate]:
+        """Every stored route by name, the best one first and the refused ones last."""
+        found = [Candidate(self.config.domain, route, OWN) for route in self._local.values()]
+        for domain, session in self._sessions.items():
+            for name, heard in session.heard.items():
+                best = name in self._best and self._best[name].via == domain
+                blocked = domain in self._blocked
+                weight = self._preference(domain)
+                found.append(Candidate(domain, heard.route, weight, best, blocked, heard.refused))
+
+        def order(one: Candidate) -> tuple[str, bool, bool, int, int, str]:
+            rank = -one.preference, len(one.route.path), one.via
+            return str(one.route.capability), not one.best, one.refused is not None, *rank
+
+        return sorted(found, key=order)
+
     # The decision
 
     def _judged(self, domain: str, route: Route) -> Heard:
@@ -250,8 +278,11 @@ class RoutingCore:
         return min(usable, key=self._rank, default=None)
 
     def _rank(self, best: Best) -> tuple[int, int, str]:
-        policy = self.config.neighbors[best.via]
-        return -PREFERENCE[policy.role] - policy.prefer, len(best.route.path), best.via
+        return -self._preference(best.via), len(best.route.path), best.via
+
+    def _preference(self, domain: str) -> int:
+        policy = self.config.neighbors[domain]
+        return PREFERENCE[policy.role] + policy.prefer
 
     def _decide(self, names: Iterable[Capability]) -> None:
         """Choose again for each of these names, and let the neighbors know that we did."""
