@@ -1,0 +1,295 @@
+"""The lab while it runs: start it, break it, heal it, stop it (Sections 4.5, 4.10 and 4.15)."""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Collection, Iterable
+from contextlib import suppress
+from functools import partial
+from pathlib import Path
+from signal import Signals
+from typing import Any, Literal
+
+from abr import ROOT, LabNotReady, jsonl
+from abr.ask import ask
+from abr.config import load
+from abr.lab import gen
+
+type State = Literal["running", "frozen", "stopped"]
+
+COREDNS = ROOT / "vendor/coredns"
+ABR = [sys.executable, "-P", "-m", "abr"]  # -P: import nothing from the current folder
+READY = 15.0  # seconds
+STOP = 5.0
+
+NOC, EAST, WEST, HUB = "noc.example", "east.example", "west.example", "hub.example"
+# Section 4.5: the best routes of gw-noc in a healthy lab, with their paths, nearest domain first
+ROUTES = {
+    "netops.example/change.apply": [EAST],
+    "netops.example/diag.path": [HUB],
+    "secops.example/ioc.lookup": [HUB],
+    "secops.example/host.isolate": [HUB, WEST],
+}
+
+
+class Backend(ABC):
+    """What both labs can do. A subclass knows how to reach a role, and the rest is the same.
+
+    A role is a process with the name of its node: dns, agent-east, gw-east and so on.
+    """
+
+    def __init__(self, file: Path, run: Path) -> None:
+        self.file, self.run = file, run.resolve()
+        try:  # what runs now was made from this copy, and the file may have changed since
+            self.lab = load(self.run / "lab/lab.yaml", gen.LabData)
+        except OSError, ValueError:
+            self.lab = load(file, gen.LabData)
+        domains = self.lab.domains.items()
+        self.agents = [data.host for domain, data in domains if self.lab.offers(domain)]
+        self.gateways = {domain: f"gw-{data.short}" for domain, data in domains}
+        self.roles = ["dns", *self.agents, *self.gateways.values()]
+
+    @abstractmethod
+    def states(self) -> dict[str, State]:
+        """What every role does now."""
+
+    @abstractmethod
+    def start(self, role: str) -> None: ...
+
+    @abstractmethod
+    def kill(self, role: str, number: Signals) -> None:
+        """Sends a signal to a role that runs."""
+
+    @abstractmethod
+    def admin(self, domain: str, method: str, path: str, /, **body: str | None) -> dict[str, Any]:
+        """Asks the gateway of a domain, as the abr command does."""
+
+    @abstractmethod
+    def noc(self, *argv: str) -> list[str]:
+        """The command line of `abr noc ...` on the host of the network operator."""
+
+    @abstractmethod
+    def read(self, role: str, name: str) -> Iterable[dict[str, Any]]:
+        """The events of a gateway or the executions of an agent."""
+
+    @abstractmethod
+    def last_words(self, role: str) -> str: ...
+
+    @abstractmethod
+    def down(self) -> None:
+        """Nothing of this lab runs afterwards."""
+
+    def up(self) -> float:
+        """Starts whatever does not run. Returns the seconds until the lab was healthy."""
+        if not (self.run / "lab/lab.yaml").exists():
+            gen.generate(self.file, self.run)
+        gen.check(self.file, self.run)
+        return self.heal()
+
+    def heal(self) -> float:
+        """Undoes every fault, also several at once. Returns the seconds until all was healthy."""
+        began = time.monotonic()
+        for role, state in self.states().items():
+            if state == "frozen":
+                self.signal(role, Signals.SIGCONT)
+            if state == "stopped":
+                self.start(role)
+        for domain, gateway in self.gateways.items():
+            self.wait([gateway], partial(self._silent, domain))
+            self.admin(domain, "POST", "/undrain")
+            for neighbor in self.lab.roles(domain):
+                self.admin(domain, "POST", "/neighbor", domain=neighbor, action="open")
+        self.wait(self.roles, self.missing)
+        return time.monotonic() - began
+
+    def signal(self, role: str, number: Signals) -> None:
+        """Returns when the role has obeyed. Raises LabNotReady if it does not, or does not run."""
+        if self.states()[role] == "stopped":
+            raise LabNotReady(f"{role} is stopped")
+        self.kill(role, number)
+        wanted = {Signals.SIGSTOP: "frozen", Signals.SIGCONT: "running"}.get(number, "stopped")
+        end = time.monotonic() + STOP
+        while self.states()[role] != wanted:
+            if time.monotonic() > end:
+                raise LabNotReady(f"{role} does not obey {number.name}")
+            time.sleep(0.005)
+
+    def wait(self, roles: Collection[str], problems: Callable[[], list[str]]) -> None:
+        """Until there are no problems. Raises LabNotReady if one of these roles stops."""
+        end = time.monotonic() + READY
+        while found := problems():
+            for role, state in self.states().items():
+                if role in roles and state == "stopped":
+                    raise LabNotReady(f"{role} is stopped: {self.last_words(role)}")
+            if time.monotonic() > end:
+                raise LabNotReady(f"after {READY:.0f} s: {', '.join(found)}")
+            time.sleep(0.05)
+
+    def missing(self) -> list[str]:
+        """What is not as in Section 4.5. Nothing means healthy."""
+        states = self.states()
+        if found := [f"{role} is {state}" for role, state in states.items() if state != "running"]:
+            return found
+        try:
+            for domain in self.gateways:
+                for one in self.admin(domain, "GET", "/summary")["neighbors"]:
+                    if one["state"] != "established":
+                        other, state = one["domain"], one["state"]
+                        found.append(f"the session of {domain} with {other} is {state}")
+            routes = self.admin(NOC, "GET", "/routes")["routes"]
+        except OSError as error:  # it has only just been started
+            return [str(error)]
+        best = {one["capability"]: one["path"][::-1] for one in routes if one["best"]}
+        for name in sorted(ROUTES.keys() | best.keys()):
+            if name not in best:
+                found.append(f"gw-noc has no route for {name}")
+            elif best[name] != ROUTES.get(name):
+                found.append(f"gw-noc reaches {name} over {' '.join(best[name])}")
+        return found
+
+    def _silent(self, domain: str) -> list[str]:
+        try:
+            self.admin(domain, "GET", "/summary")
+        except OSError as error:
+            return [str(error)]
+        return []
+
+    # Section 4.15
+
+    def faults(self) -> dict[str, Callable[[], object]]:
+        return {
+            "F1": lambda: self.signal("agent-east", Signals.SIGKILL),
+            "F2": lambda: self.signal("agent-east", Signals.SIGSTOP),
+            "F3": lambda: self.signal("gw-east", Signals.SIGKILL),
+            "F4": lambda: self.signal("gw-east", Signals.SIGSTOP),
+            "F6": self._drain_and_stop,
+            "F7": lambda: self.signal("agent-hub", Signals.SIGKILL),
+            "F8": lambda: self.admin(NOC, "POST", "/neighbor", domain=EAST, action="shut"),
+        }
+
+    def fault(self, name: str) -> float:
+        """Breaks something. Returns the time right before."""
+        faults = self.faults()
+        if name not in faults:
+            raise ValueError(f"{name} is not possible in this lab, only {', '.join(faults)}")
+        t0 = time.time()
+        faults[name]()
+        return t0
+
+    def _drain_and_stop(self) -> None:
+        self.admin(EAST, "POST", "/drain")
+        time.sleep(2)
+        self.signal("agent-east", Signals.SIGTERM)
+
+    def collect(self, folder: Path, start: float) -> None:
+        """All events and all executions since then, each in one file and in their order."""
+        for name, roles in ("events", self.gateways.values()), ("executions", self.agents):
+            lines = [line for role in roles for line in self.read(role, name) if line["t"] >= start]
+            lines.sort(key=lambda line: line["t"])
+            text = "".join(json.dumps(line) + "\n" for line in lines)
+            (folder / f"{name}.jsonl").write_text(text)
+
+
+# What this very process has started, for any lab, and the command lines
+_children: dict[subprocess.Popen[bytes], str] = {}
+
+
+class LocalBackend(Backend):
+    """Every role is a process on loopback addresses (Section 4.10)."""
+
+    def __init__(self, file: Path, run: Path) -> None:
+        super().__init__(file, run)
+        # Every command ends with a file in the folder where this role keeps all others
+        local = self.run / "local"
+        self.commands = {"dns": [str(COREDNS), "-conf", str(local / "dns/Corefile")]}
+        for domain, data in self.lab.domains.items():
+            for role, kind in (data.host, "agent"), (self.gateways[domain], "gateway"):
+                file = local / data.short / f"{kind}.yaml"
+                self.commands[role] = [*ABR, kind, "--config", str(file)]
+
+    def _file(self, role: str, name: str) -> Path:
+        return Path(self.commands[role][-1]).with_name(name)
+
+    def _log(self, role: str) -> Path:
+        return Path(self.commands[role][-1]).with_suffix(".log")
+
+    def processes(self) -> dict[int, tuple[str, str]]:
+        """The role and the state (the letter that ps shows) of every process of this lab.
+
+        If another command has started it, its whole command line tells what it is. A file with IDs
+        would be out of date after a crash, and by then an ID can belong to somebody else.
+        """
+        mine = {child.pid: line for child, line in _children.items() if child.poll() is None}
+        roles = {" ".join(self.commands[role]): role for role in self.roles}
+        found = {}
+        for process in Path("/proc").glob("[0-9]*"):
+            with suppress(OSError):  # it has just ended
+                line = os.fsdecode((process / "cmdline").read_bytes()).replace("\0", " ")
+                # That of a child is still empty in its first moment
+                if role := roles.get(mine.get(int(process.name), line.rstrip())):
+                    state = (process / "stat").read_text().rpartition(") ")[2][0]
+                    found[int(process.name)] = role, state
+        return found
+
+    def states(self) -> dict[str, State]:
+        found: dict[str, State] = dict.fromkeys(self.roles, "stopped")
+        for role, state in self.processes().values():
+            found[role] = "frozen" if state == "T" else "running"
+        return found
+
+    def start(self, role: str) -> None:
+        if role == "dns" and not COREDNS.exists():
+            raise LabNotReady("vendor/coredns is missing, run make tools-coredns")
+        with self._log(role).open("ab") as output:
+            child = subprocess.Popen(
+                self.commands[role],
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,  # it stays when our terminal closes
+            )
+        _children[child] = " ".join(self.commands[role])
+        if role == "dns":  # or the first question of every gateway costs it two seconds
+            self.wait(["dns"], self._no_dns)
+
+    def _no_dns(self) -> list[str]:
+        with socket.socket() as probe:
+            refused = probe.connect_ex((str(self.lab.dns.loopback), self.lab.dns.loopback_port))
+        return ["dns does not answer"] if refused else []
+
+    def kill(self, role: str, number: Signals) -> None:
+        for pid, (name, _) in self.processes().items():
+            if name == role:
+                os.kill(pid, number)
+
+    def admin(self, domain: str, method: str, path: str, /, **body: str | None) -> dict[str, Any]:
+        return ask(self._file(self.gateways[domain], "admin.sock"), method, path, **body)
+
+    def noc(self, *argv: str) -> list[str]:
+        file = self._file(self.gateways[NOC], "client.yaml")
+        return [*ABR, "noc", *argv, "--config", str(file)]
+
+    def read(self, role: str, name: str) -> Iterable[dict[str, Any]]:
+        return jsonl.read(self._file(role, f"{name}.jsonl"))
+
+    def last_words(self, role: str) -> str:
+        lines = self._log(role).read_text(errors="replace").splitlines()
+        return lines[-1] if lines else "it said nothing"
+
+    def down(self) -> None:
+        for number in (Signals.SIGTERM, Signals.SIGKILL):
+            for pid in self.processes():
+                with suppress(ProcessLookupError):
+                    os.kill(pid, number)
+                    os.kill(pid, Signals.SIGCONT)  # a frozen one does not notice SIGTERM
+            end = time.monotonic() + STOP
+            while self.processes() and time.monotonic() < end:
+                time.sleep(0.02)
+        if left := self.processes():
+            raise LabNotReady(f"{', '.join(role for role, _ in left.values())} did not stop")

@@ -12,10 +12,12 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from itertools import groupby
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, NoReturn, Protocol
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, Protocol
 
 import typer
 
+from abr import LabNotReady
+from abr.ask import ask
 from abr.crypto import grant as grants
 from abr.crypto import keys
 from abr.names import Capability
@@ -26,6 +28,8 @@ if TYPE_CHECKING:  # they are slow to import, so only the commands that need the
     from a2a.types import Message as A2AMessage
     from a2a.types import Task
     from httpx import AsyncClient
+
+    from abr.lab.backend import Backend
 
 app = typer.Typer(
     help="A border router for AI agents.",
@@ -121,23 +125,6 @@ OurCapability = Annotated[str | None, typer.Argument(help="One of our own. Defau
 KnownNeighbor = Annotated[str, typer.Argument(help="The domain of a neighbor.")]
 
 
-def _ask(socket: Path, method: str, path: str, **body: str | None) -> dict[str, Any]:
-    import httpx  # here, so that all other commands start faster
-
-    there = httpx.HTTPTransport(uds=str(socket))
-    with httpx.Client(transport=there, base_url="http://abr", trust_env=False) as client:
-        try:
-            response = client.request(method, path, json=body)
-        except httpx.TransportError as error:
-            raise OSError(f"no gateway answers at {socket}: {error}") from None
-    if response.is_server_error:
-        raise OSError("the gateway could not do that, its own output says why")
-    answer: dict[str, Any] = response.json()
-    if response.is_error:
-        raise ValueError(answer["error"])
-    return answer
-
-
 @show.command("summary")
 def show_summary(socket: Socket = ADMIN_SOCKET) -> None:
     """One line for each neighbor. The messages are counted since the gateway started."""
@@ -147,7 +134,7 @@ def show_summary(socket: Socket = ADMIN_SOCKET) -> None:
         rows = [
             [one["domain"], one["local_role"], one["state"], _span(one["seconds"])]
             + [one[number] for number in numbers]
-            for one in _ask(socket, "GET", "/summary")["neighbors"]
+            for one in ask(socket, "GET", "/summary")["neighbors"]
         ]
         _table(header, rows)
 
@@ -158,7 +145,7 @@ def show_routes(socket: Socket = ADMIN_SOCKET) -> None:
     with _one_line_errors():
         header = ["", "Capability", "Via", "Path (nearest first)", "Pref", "Safe", "Age", "Note"]
         rows = []
-        for one in _ask(socket, "GET", "/routes")["routes"]:
+        for one in ask(socket, "GET", "/routes")["routes"]:
             start = [f" {_mark(one):2}", one["capability"], one["via"], " ".join(one["path"][::-1])]
             if one["reason"]:
                 rows.append([*start, "", "", "", _reason(one)])
@@ -175,7 +162,7 @@ def show_route(
 ) -> None:
     """Everything about every route for one capability. The checks are those of Section 3.13."""
     with _one_line_errors():
-        found = _ask(socket, "GET", f"/route/{Capability.parse(capability)}")["routes"]
+        found = ask(socket, "GET", f"/route/{Capability.parse(capability)}")["routes"]
         for number, one in enumerate(found):
             if number:
                 typer.echo()
@@ -186,7 +173,7 @@ def show_route(
 def show_catalog(socket: Socket = ADMIN_SOCKET) -> None:
     """What our own clients can reach now."""
     with _one_line_errors():
-        names = _ask(socket, "GET", "/catalog")["capabilities"]
+        names = ask(socket, "GET", "/catalog")["capabilities"]
         _table(["Capability", "Safe"], [[one["name"], _yes(one["safe"])] for one in names])
 
 
@@ -204,7 +191,7 @@ def undrain(capability: OurCapability = None, socket: Socket = ADMIN_SOCKET) -> 
 
 def _show_names(socket: Path, path: str, capability: str | None) -> None:
     with _one_line_errors():
-        names = _ask(socket, "POST", path, capability=capability)["capabilities"]
+        names = ask(socket, "POST", path, capability=capability)["capabilities"]
         typer.echo("\n".join(names) or "nothing")
 
 
@@ -222,7 +209,7 @@ def neighbor_open(domain: KnownNeighbor, socket: Socket = ADMIN_SOCKET) -> None:
 
 def _show_state(socket: Path, domain: str, action: str) -> None:
     with _one_line_errors():
-        state = _ask(socket, "POST", "/neighbor", domain=domain, action=action)["state"]
+        state = ask(socket, "POST", "/neighbor", domain=domain, action=action)["state"]
         typer.echo(f"{domain}: {state}")
 
 
@@ -230,7 +217,7 @@ def _show_state(socket: Path, domain: str, action: str) -> None:
 def reload(socket: Socket = ADMIN_SOCKET) -> None:
     """Read lists, preferences, trust files, grants and the signing key again."""
     with _one_line_errors():
-        names = _ask(socket, "POST", "/reload")["capabilities"]
+        names = ask(socket, "POST", "/reload")["capabilities"]
         typer.echo("\n".join(f"changed: {name}" for name in names) or "nothing changed")
 
 
@@ -384,14 +371,76 @@ def _show_answer(answer: Task | A2AMessage) -> None:
 # The lab
 
 
+WhichLab = Annotated[
+    Literal["local"], typer.Option("--backend", help="Processes on loopback addresses.")
+]
+
+
+@contextmanager
+def _the_lab(backend: str) -> Iterator[Backend]:
+    from abr.lab import gen
+    from abr.lab.backend import LocalBackend
+
+    with _one_line_errors():
+        try:
+            yield LocalBackend(gen.FILE, gen.RUN)
+        except LabNotReady as error:
+            _fail(error, 2)
+
+
 @lab.command("gen")
 def lab_gen() -> None:
     """Make new certificates, keys, grants, zones and configuration files from lab/lab.yaml."""
     from abr.lab import gen
 
-    with _one_line_errors():
-        made = gen.generate(gen.FILE, gen.RUN)
-        typer.echo(f"{len(made.domains)} domains in {gen.RUN / 'lab'} and {gen.RUN / 'local'}")
+    with _the_lab("local") as lab:
+        if set(lab.states().values()) != {"stopped"}:
+            raise ValueError("the lab is running, stop it first: abr lab down")
+        gen.generate(gen.FILE, gen.RUN)
+        typer.echo(f"{len(lab.lab.domains)} domains in {gen.RUN / 'lab'} and {gen.RUN / 'local'}")
+
+
+@lab.command("up")
+def lab_up(backend: WhichLab = "local") -> None:
+    """Start whatever does not run, and wait until the lab is healthy."""
+    with _the_lab(backend) as lab:
+        typer.echo(f"healthy after {lab.up():.1f} s")
+
+
+@lab.command("down")
+def lab_down(backend: WhichLab = "local") -> None:
+    """Stop the whole lab."""
+    with _the_lab(backend) as lab:
+        lab.down()
+
+
+@lab.command("status")
+def lab_status(backend: WhichLab = "local") -> None:
+    """Every role, and what is wrong with the sessions and routes. Exit code 2 if not healthy."""
+    with _the_lab(backend) as lab:
+        states, missing = lab.states(), lab.missing()
+        _table(["Role", "State"], [[role, state] for role, state in states.items()])
+        if set(states.values()) == {"running"}:
+            typer.echo("\n".join(missing) or "healthy")
+        if missing:
+            raise typer.Exit(2)
+
+
+@lab.command("fault")
+def lab_fault(
+    name: Annotated[str, typer.Argument(help="F1 to F8, or N1 to N3 (Section 4.15).")],
+    backend: WhichLab = "local",
+) -> None:
+    """Break something. `abr lab heal` undoes it."""
+    with _the_lab(backend) as lab:
+        lab.fault(name)
+
+
+@lab.command("heal")
+def lab_heal(backend: WhichLab = "local") -> None:
+    """Undo all faults, and wait until the lab is healthy."""
+    with _the_lab(backend) as lab:
+        typer.echo(f"healthy after {lab.heal():.1f} s")
 
 
 # Files

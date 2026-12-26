@@ -2,6 +2,7 @@
 
 import copy
 import re
+import shutil
 import stat
 import time
 from datetime import UTC, datetime, timedelta
@@ -452,8 +453,11 @@ def test_certificates_have_to_last_another_day(made):
 
 
 def test_a_lab_that_is_not_there_or_belongs_to_another_file(made, changed, tmp_path):
-    with pytest.raises(ValueError, match="make lab-gen"):
+    with pytest.raises(ValueError, match="there is no lab in .*make lab-gen"):
         check(FILE, tmp_path / "run")
+    shutil.copytree(made / "lab", tmp_path / "half/lab")
+    with pytest.raises(ValueError, match="there is no lab in .*make lab-gen"):
+        check(FILE, tmp_path / "half")
     other = changed(lambda tree: tree["dns"].update(ttl=30))
     with pytest.raises(ValueError, match="lab.yaml has changed.* make lab-gen"):
         check(other, made)

@@ -1,0 +1,73 @@
+"""What the lab says about itself, without a single process (Section 4.5)."""
+
+import pytest
+from sessions import EAST, HUB, NOC, WEST
+
+from abr import LabNotReady
+from abr.lab import backend, gen
+from abr.lab.backend import LocalBackend
+
+APPLY, DIAG = "netops.example/change.apply", "netops.example/diag.path"
+LOOKUP, ISOLATE = "secops.example/ioc.lookup", "secops.example/host.isolate"
+BEST = {APPLY: [EAST], DIAG: [HUB], LOOKUP: [HUB], ISOLATE: [WEST, HUB]}  # as in the admin API
+
+
+class Canned(LocalBackend):
+    """Every role runs, and the gateways answer what the test wants."""
+
+    def __init__(self, tmp_path, best, idle=()):
+        super().__init__(gen.FILE, tmp_path)
+        self.best, self.idle = best, idle
+
+    def states(self):
+        return dict.fromkeys(self.roles, "running")
+
+    def admin(self, domain, method, path, /, **body):
+        if path == "/summary":
+            state = {True: "idle", False: "established"}
+            others = self.lab.roles(domain)
+            ends = [{"domain": one, "state": state[(domain, one) in self.idle]} for one in others]
+            return {"neighbors": ends}
+        routes = [{"capability": name, "path": p, "best": True} for name, p in self.best.items()]
+        return {"routes": [*routes, {"capability": APPLY, "path": [EAST, HUB], "best": False}]}
+
+
+@pytest.mark.parametrize(
+    ("best", "idle", "missing"),
+    [
+        (BEST, (), []),
+        (BEST, {(NOC, EAST)}, [f"the session of {NOC} with {EAST} is idle"]),
+        (BEST | {APPLY: [EAST, HUB]}, (), [f"gw-noc reaches {APPLY} over {HUB} {EAST}"]),
+        (BEST | {"x.example/y": [HUB]}, (), [f"gw-noc reaches x.example/y over {HUB}"]),
+        (
+            {APPLY: [EAST], DIAG: [HUB]},
+            (),
+            [f"gw-noc has no route for {n}" for n in (ISOLATE, LOOKUP)],
+        ),
+    ],
+)
+def test_what_is_missing(tmp_path, best, idle, missing):
+    assert Canned(tmp_path, best, idle).missing() == missing
+
+
+def test_a_lab_that_never_gets_healthy(tmp_path, monkeypatch):
+    monkeypatch.setattr(backend, "READY", 0.1)
+    with pytest.raises(
+        LabNotReady, match=f"after 0 s: gw-noc reaches {DIAG} over {WEST}, gw-noc h"
+    ):
+        lab = Canned(tmp_path, {APPLY: [EAST], DIAG: [WEST], ISOLATE: [WEST, HUB]})
+        lab.wait(lab.roles, lab.missing)
+
+
+def test_an_old_copy_that_nobody_can_read(tmp_path):
+    """It comes from another version. Stopping and generating have to work all the same."""
+    (tmp_path / "lab").mkdir()
+    (tmp_path / "lab/lab.yaml").write_text("domains: {}")
+    assert len(LocalBackend(gen.FILE, tmp_path).roles) == 10
+
+
+def test_without_coredns(tmp_path, monkeypatch):
+    monkeypatch.setattr(backend, "COREDNS", tmp_path / "coredns")
+    gen.generate(gen.FILE, tmp_path)
+    with pytest.raises(LabNotReady, match="vendor/coredns is missing, run make tools-coredns"):
+        LocalBackend(gen.FILE, tmp_path).start("dns")

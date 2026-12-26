@@ -2,7 +2,7 @@ UV ?= uv
 
 .DEFAULT_GOAL := help
 .PHONY: help setup tools tools-coredns tools-tla tools-tck lint test test-dissector tla tla-full \
-	planted-bugs lab-gen clean check-all
+	planted-bugs lab-gen local-up local-down clean check-all
 
 help: ## show this list
 	@grep -hE '^[a-zA-Z0-9%-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 18
@@ -35,10 +35,17 @@ tla-full: check-p4 ## all 10 TLA+ models
 lab-gen: ## certificates, keys, grants, zones and configs for both labs into run/, all new
 	@$(UV) run abr lab gen
 
+local-up: ## the lab as plain processes on loopback addresses, no Docker and no sudo
+	@$(UV) run abr lab up --backend local
+
+local-down: ## stop it
+	@$(UV) run abr lab down --backend local
+
 planted-bugs: ## 8 bugs, each in its own copy of the core: do the tests find them?
 	@$(UV) run python scripts/planted-bugs.py
 
 clean: ## remove build/, run/local/ and TLC's files, never .secrets/ or runs/
+	@if [ -d run/local ]; then $(UV) run abr lab down --backend local; fi
 	rm -rf build run/local tla/states tla/*_TTrace_*
 
 check-p%: ## acceptance check of one phase, for example make check-p0

@@ -253,7 +253,7 @@ def check(file: Path, run: Path, now: float | None = None) -> LabData:
     """The lab that was made from this file. Raises ValueError if it cannot be used any more."""
     now = time.time() if now is None else now
     made, nodes = run / "lab/lab.yaml", run / "lab/nodes"
-    if not made.exists():
+    if not (made.exists() and (run / "local").exists()):  # make clean removes the second one
         raise ValueError(f"there is no lab in {run}, run make lab-gen")
     if made.read_bytes() != file.read_bytes():
         raise ValueError(f"{file} has changed since the lab was made, run make lab-gen")

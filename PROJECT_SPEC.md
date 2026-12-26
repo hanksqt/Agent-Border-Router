@@ -1382,6 +1382,7 @@ For development and CI, all roles run as processes on loopback addresses. Linux 
 
 1. Clients reach `gw.noc.example` through a small httpx transport that maps `.example` names to these addresses and keeps the name for TLS. No `/etc/hosts` line and no sudo is needed, and the A2A SDK stays unmodified [tested].
 2. Links cannot be cut here. `abr neighbor shut` closes a session and stands in for it where a scenario needs another path.
+3. A role is found again by its whole command line, which contains the path of this copy of the repo. So a second command can stop what the first one has started, also after a crash, and never stops anything else.
 
 ### 4.11 Gateway configuration
 
@@ -1430,7 +1431,10 @@ Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name 
 | `abr reload` | Reads import and export lists, `prefer`, trust files, grants and `domain_key` again and judges every stored route again. All of it or nothing: if a file is wrong, or another key was changed, the gateway goes on with what it had and the command says why |
 | `abr decode [HEX or -]` | Prints a message field by field |
 | `abr key new`, `abr grant issue`, `abr grant show` | Key and grant files |
-| `abr lab gen`, `abr lab up`, `abr lab down`, `abr lab status` | With `--backend local` or `--backend clab` |
+| `abr lab gen` | Section 4.8. Refused while the lab runs |
+| `abr lab up`, `abr lab down` | With `--backend local` or `--backend clab`. `up` starts only what does not run, makes a lab first if there is none, and returns when the lab is healthy: every session of 4.5 is established and gw-noc has exactly the four routes |
+| `abr lab status` | Every role, and what is wrong with sessions and routes. Exit code 2 if the lab is not healthy |
+| `abr lab fault ID`, `abr lab heal` | Section 4.15 |
 | `abr lab scenario ID...` | Runs scenarios and writes run records |
 | `abr attack KIND` | Section 4.16, only with `ABR_LAB=1` |
 | `abr noc send CAPABILITY TEXT`, `abr noc load`, `abr noc ticket TEXT` | The client side: one request, a load run, a ticket. Every request gets its own context id, which is printed first. Exit code 1 means that it was not done, and 3 that nobody can say |
@@ -1693,13 +1697,14 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.config` | `load(file, kind)` for the kinds `GatewayConfig`, `AgentConfig` and `ClientConfig`. All problems of a file come in one error | 6 |
 | `abr.gateway` | `Gateway(file)` with `run()` and `stop()`: all parts wired together. A gateway that stops first answers the requests under way (at most 5 s), then ends its sessions | 6 |
 | `abr.admin` | The admin API of 4.12 | 6 |
+| `abr.ask` | `ask(socket, method, path, **body) -> dict`: one question to that API | 7 |
 | `abr.jsonl` | `write(file, entries)`, `read(file)`: files with one JSON value per line that a crash in the middle of a line does not harm | 6 |
 | `abr.agent.server` | `LabAgent(config)` with `run()` and `stop()`: the lab agent on the A2A SDK. Writes every message id it handled to a file, and keeps its tasks in another one | 6 |
 | `abr.noc.client` | `NocClient(http, clock, sleep)` with `connect(capability)`, `send(capability, text, context)` and `ask(capability, context)`, and `to_gateway(file)`, the name mapping transport of 4.10 | 6 |
 | `abr.noc.load` | Load generator with fixed send times (Section 7.6) | 7 |
 | `abr.discovery` | `Discovery(neighbors, dns, source, events)` with `find(domain) -> Endpoints(session, data, ttl)` before every dial, `data(domain)` for requests, and `watch(domain)`, which asks again when an answer gets old | 7 |
 | `abr.lab.gen` | Reads `lab/lab.yaml`, writes everything under `run/` | 7 |
-| `abr.lab.backend` | The interface both labs implement: `up`, `down`, `start(role)`, `fault(id)`, `heal`, `admin(domain, ...)`, `collect(run_dir)`. `LocalBackend` | 7 |
+| `abr.lab.backend` | `Backend(file, run)`, what both labs can do: `up() -> seconds`, `down()`, `start(role)`, `signal(role, number)`, `states()`, `missing() -> what is wrong`, `fault(id) -> t0`, `heal() -> seconds`, `admin(domain, method, path, **body)`, `noc(*argv) -> command line`, `collect(folder, start)`. A role has the name of its node. `LocalBackend` | 7 |
 | `abr.lab.clab` | `ClabBackend` | 8 |
 | `abr.lab.attacks` | Section 4.16 | 9 |
 | `abr.lab.scenarios`, `abr.lab.report` | Runner, metrics, `REPORT.md` | 7, 10 |
@@ -1806,7 +1811,7 @@ All checked on December 25, 2026. Do not upgrade anything while building. If a p
 | `draft` | Builds the Internet-Draft into `build/draft/` |
 | `check-p%` | `uv run python -m abr.checks p$*` |
 | `check-all` | Every phase check built so far |
-| `clean` | Removes `build/`, `run/local/` and TLC's files. Never touches `.secrets/` or `runs/` |
+| `clean` | Stops the local lab and removes `build/`, `run/local/` and TLC's files. Never touches `.secrets/` or `runs/` |
 
 ## 6. Build phases
 
