@@ -62,6 +62,21 @@ def names(file: str) -> list[str]:
 type Verdict = Callable[[], tuple[bool, str]]
 
 
+def missing(file: str, tests: str) -> set[str]:
+    """Which of these tests a file does not have. Raises if any test there fails."""
+    return {f"test_{test}" for test in tests.split()} - set(names(f"tests/unit/{file}.py"))
+
+
+def tested(detail: str, **files: str) -> Verdict:
+    """A check that unit tests prove."""
+
+    def check() -> tuple[bool, str]:
+        gone = {test for file, tests in files.items() for test in missing(file, tests)}
+        return not gone, ", ".join([detail, *(f"there is no {test}" for test in sorted(gone))])
+
+    return check
+
+
 def local_tests(*files: str) -> Callable[..., Verdict]:
     """Makes checks out of files in tests/local.
 

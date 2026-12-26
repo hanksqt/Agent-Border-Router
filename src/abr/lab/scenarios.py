@@ -253,7 +253,8 @@ class Runner:
         backend.up()
         start = time.time()
         when = f"{datetime.fromtimestamp(start, UTC):%Y%m%dT%H%M%SZ}"
-        folder = self._runs / f"{when}-{backend.name}-{name}-{number}"
+        run = f"{when}-{backend.name}-{name}-{number}"
+        folder = self._runs / run
         folder.mkdir(parents=True)
         file = folder / "requests.jsonl"
 
@@ -291,6 +292,7 @@ class Runner:
             for kind in ("requests", "events", "executions")
         )
         record = {
+            "run": run,
             "scenario": name,
             "backend": backend.name,
             "number": number,

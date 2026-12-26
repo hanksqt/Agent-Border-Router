@@ -1485,7 +1485,7 @@ A scenario run writes `runs/<UTC time>-<backend>-<scenario>-<n>/`:
 
 | File | Content |
 |---|---|
-| `run.json` | Scenario, backend, parameters, commit, machine facts, `start`, `t0`, `healed`, all metrics of 7.6, the limits that applied, and `problems`: why this run does not count |
+| `run.json` | The name of its folder, scenario, backend, parameters, commit, machine facts, `start`, `t0`, `healed`, all metrics of 7.6, the limits that applied, and `problems`: why this run does not count |
 | `requests.jsonl` | One line per message: `planned` and `sent` (when), `seconds` (how long), `message`, `context` and `task` (ids), `by` (who did it), `error` and `why`. `error` is a name from 3.20, or what httpx or the SDK calls it |
 | `events.jsonl` | The logs of all gateways, merged by time |
 | `executions.jsonl` | One line per message id that an agent worked on, written by the agents |

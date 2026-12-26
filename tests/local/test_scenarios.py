@@ -49,6 +49,7 @@ def test_a_run_and_its_four_files(lab, tmp_path):
     assert verdict(record)[0], verdict(record)
     [folder] = (tmp_path / "runs").iterdir()
     assert folder.name.endswith("Z-local-X1-3")
+    assert record["run"] == folder.name
     names = {"run.json", "requests.jsonl", "events.jsonl", "executions.jsonl"}
     assert {file.name for file in folder.iterdir()} == names
     assert json.loads((folder / "run.json").read_text()) == json.loads(json.dumps(record))
