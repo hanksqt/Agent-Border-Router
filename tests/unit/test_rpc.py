@@ -197,6 +197,11 @@ def test_which_task_and_context_an_answer_is_about(result, found):
     assert ids(result) == found
 
 
+def test_no_error_can_be_written_as_null():
+    """JSON-RPC 1.0 did it like that."""
+    assert read_answer(b'{"id": 1, "result": {}, "error": null}')["result"] == {}
+
+
 def test_an_answer_has_a_result_or_an_error():
     assert read_answer(b'{"id": 1, "result": {}}')["result"] == {}
     assert read_answer(b'{"id": 1, "error": {"code": -32001}}')["error"]["code"] == -32001
@@ -211,6 +216,9 @@ def test_an_answer_has_a_result_or_an_error():
         b"{}",
         b'{"error": "x"}',
         b'{"error": {"code": "x"}}',
+        b'{"error": null}',
+        b'{"result": {}, "error": "x"}',
+        b'{"result": {}, "error": {"code": "x"}}',
         b"\xff",
         b"[" * 100_000,
     ],

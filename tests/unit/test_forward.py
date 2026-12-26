@@ -150,6 +150,23 @@ async def test_what_is_answered_right_here(stage, body, code):
     assert east.asked == []
 
 
+@pytest.mark.parametrize("id", ["1e999", "NaN", "1.5", "[1]", "{}"])
+async def test_an_id_that_no_answer_could_repeat(stage, id):
+    async with stage.hop(EAST, says(done())) as east:
+        body = rpc("SendMessage", message()).replace(b'"id": 1', b'"id": ' + id.encode())
+        response = await stage.lan("noc-ops.noc.example", body)
+    assert error_of(response) == Code.INVALID_REQUEST
+    assert response.json()["id"] is None
+    assert east.asked == []
+
+
+async def test_half_a_character_in_what_an_error_repeats(stage):
+    response = await stage.lan("noc-ops.noc.example", rpc("\ud83d", {}, id="\ud83d"))
+    assert error_of(response) == Code.METHOD_NOT_FOUND
+    assert response.json()["id"] == "\ud83d"
+    assert response.headers["content-type"] == "application/json"
+
+
 @pytest.mark.parametrize(
     "peer",
     [
@@ -285,6 +302,13 @@ UNKNOWN = {
     "HTTP 500": says(http(b"Internal Server Error", 500, content_type="text/plain")),
     "an answer that is none": says(http(b'{"jsonrpc": "2.0", "id": 1}')),
 }
+
+
+async def test_a_result_next_to_an_error_that_is_null(stage):
+    """From a gateway that does not say who answered."""
+    answer = b'{"jsonrpc": "2.0", "id": 1, "result": {}, "error": null}'
+    async with stage.hop(EAST, says(http(answer))):
+        assert (await stage.client("SendMessage", message())).content == answer
 
 
 @pytest.mark.parametrize("unknown", UNKNOWN.values(), ids=UNKNOWN)

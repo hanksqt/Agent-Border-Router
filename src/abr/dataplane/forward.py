@@ -136,7 +136,10 @@ class Forwarder:
             return await (self._first(asked) if side == "lan" else self._later(asked))
         except Failed as failed:
             self._log(_name(failed.code), capability, tried)
-            return failed.answer or JSONResponse(self._error(id, failed, capability, tried))
+            if failed.answer:
+                return failed.answer
+            error = self._error(id, failed, capability, tried)
+            return Response(json.dumps(error), headers=_JSON)
 
     async def card(self, request: Request, side: Side) -> Response:
         """The card below the URL of a capability."""
@@ -303,7 +306,7 @@ class Forwarder:
         except ValueError as error:
             self._events.write("next_hop_failed", to=exchange.host, error=f"no answer: {error}")
             raise Failed(Code.OUTCOME_UNKNOWN) from None
-        if "error" in answer and "abrp-served-by" not in headers:  # of the next gateway itself
+        if answer.get("error") and "abrp-served-by" not in headers:  # of the next gateway itself
             raise Failed(answer["error"]["code"], "", Response(start, exchange.status, headers))
         if asked.notes and asked.call.method == "ListTasks":
             if asked.notes.sort_out(hop.origin, hop.name, answer.get("result")):

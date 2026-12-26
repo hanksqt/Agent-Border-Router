@@ -232,6 +232,8 @@ def test_a_missing_file(read, path):
         ("route_lifetime", 9),
         ("route_lifetime", 3601),
         ("request_start_limit", 0),
+        ("request_start_limit", float("inf")),
+        ("request_start_limit", float("nan")),
         ("neighbors.0.domain", "hub_example"),
         ("neighbors.0.local_role", "friend"),
         ("neighbors.0.prefer", 100),

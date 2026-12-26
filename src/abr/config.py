@@ -185,7 +185,7 @@ class GatewayConfig(Section):
     route_lifetime: int = Field(default=60, ge=10, le=3600)
     neighbors: tuple[Neighbor, ...] = ()
     agents: tuple[Agent, ...] = ()
-    request_start_limit: float = Field(default=10, gt=0)
+    request_start_limit: float = Field(default=10, gt=0, allow_inf_nan=False)
     state_dir: Path = Path("/var/lib/abr")
     admin_socket: Path = Path("/run/abr/admin.sock")
     event_log: Path | None = None

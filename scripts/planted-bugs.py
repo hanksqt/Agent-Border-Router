@@ -78,11 +78,9 @@ BUGS = [
         [
             (
                 RIB,
-                "        return None  # what a peer or",
-                "        roles = neighbors[best.via].role, neighbors[domain].role\n"
-                "        if roles == (Role.PEER, Role.CUSTOMER):\n"
-                "            return best.route\n"
-                "        return None  # what a peer or",
+                "return Role.PROVIDER in (neighbors[via].role, neighbors[domain].role)",
+                "roles = neighbors[via].role, neighbors[domain].role\n"
+                "        return Role.PROVIDER in roles or roles == (Role.PEER, Role.CUSTOMER)",
             )
         ],
         EXPORT,

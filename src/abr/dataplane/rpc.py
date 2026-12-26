@@ -42,8 +42,8 @@ def parse(body: bytes) -> _Fields:
         raise Failed(Code.PARSE_ERROR, str(error)) from None
     if not isinstance(fields, dict) or not isinstance(fields.get("method"), str):
         raise Failed(Code.INVALID_REQUEST, "expected one object with a method")
-    if isinstance(fields.get("id"), (dict, list)):
-        raise Failed(Code.INVALID_REQUEST, "the id is neither a text nor a number")
+    if not isinstance(fields.get("id"), (str, int, type(None))):
+        raise Failed(Code.INVALID_REQUEST, "the id is neither a text nor a whole number")
     return fields
 
 
@@ -83,9 +83,11 @@ def read_answer(body: bytes) -> _Fields:
     except RecursionError:
         raise ValueError("nested too deeply") from None
     if isinstance(answer, dict):
-        error = answer.get("error")
-        if "result" in answer or (isinstance(error, dict) and isinstance(error.get("code"), int)):
-            return answer
+        match answer.get("error"):
+            case {"code": int()}:
+                return answer
+            case None if "result" in answer:
+                return answer
     raise ValueError("neither a result nor an error of JSON-RPC")
 
 
