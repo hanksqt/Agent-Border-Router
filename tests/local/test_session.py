@@ -55,12 +55,13 @@ async def test_a_quiet_session_outlives_all_its_timers_without_being_busy(certif
         Gateway(certificates, HUB, {EAST: PROVIDER}) as hub,
         Gateway(certificates, EAST, {HUB: CUSTOMER}) as east,
     ):
-        await until(lambda: state(east, HUB) is State.ESTABLISHED)
-        asked, next_update = [], hub.core.next_update
-        hub.core.next_update = lambda domain: asked.append(domain) or next_update(domain)
+        await until(lambda: len(hub.core.seen) == len(east.core.seen) == 2)
+        await asyncio.sleep(0.1)  # now both have said everything
+        asked = []
+        hub.core.next_update = asked.append
         await asyncio.sleep(6.5)  # hold time 3 s, send hold time 6 s
         assert hub.events("session_down") == east.events("session_down") == []
-        assert len(asked) <= 2
+        assert asked == []
 
 
 async def test_session_up_says_how_long_it_took(certificates):
@@ -242,7 +243,9 @@ async def test_a_busy_neighbor_does_not_keep_everybody_else_waiting(certificates
         assert longest == 1
 
 
-@pytest.mark.parametrize("says", [b"", b"GET / HTTP/1.1\r\n\r\n", OCTETS["open"]])
+@pytest.mark.parametrize(
+    "says", [b"", b"GET / HTTP/1.1\r\n\r\n", OCTETS["open"]], ids=["nothing", "HTTP", "ABRP"]
+)
 async def test_a_client_that_does_not_speak_tls_is_dropped(certificates, says):
     async with Gateway(certificates, HUB, {EAST: PROVIDER}) as hub:
         reader, writer = await asyncio.open_connection(address(HUB), PORT)

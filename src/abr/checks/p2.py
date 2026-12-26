@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from abr import ROOT
-from abr.checks.common import find, passed, pytest, tshark
+from abr.checks.common import PROBLEMS, find, passed, pytest, tshark
 from abr.checks.report import Check
 
 VECTORS = json.loads((ROOT / "tests/golden/vectors.json").read_text())["messages"]
@@ -67,8 +67,7 @@ def clear() -> tuple[bool, str]:
 
 def malformed() -> tuple[bool, str]:
     passed("-m", "dissector", "tests/dissector/test_clear.py")  # they also show that it can fail
-    problems = "abrp.malformed || _ws.malformed || _ws.lua.error"
-    count = len(_read("-Y", problems, "-e", "frame.number"))
+    count = len(_read("-Y", PROBLEMS, "-e", "frame.number"))
     return count == 0, f"{count} malformed"
 
 

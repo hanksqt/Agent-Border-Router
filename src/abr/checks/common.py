@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -40,13 +41,35 @@ def pytest(*selection: str) -> str:
     )
     if done.returncode != 0 or not find(_PASSED, done.stdout):
         last = (done.stdout.strip() or done.stderr.strip()).splitlines()[-1]
-        raise AssertionError(f"pytest {' '.join(selection)}: {last}")
+        failed = find(r"^(?:FAILED|ERROR) (.+)", done.stdout)
+        raise AssertionError(failed or f"pytest {' '.join(selection)}: {last}")
     return done.stdout
 
 
 def passed(*selection: str) -> int:
     """How many of the selected tests passed."""
     return int(find(_PASSED, pytest(*selection)))
+
+
+def side_by_side(*selection: str) -> dict[str, str | AssertionError]:
+    """Runs every selected test in a process of its own, eight at a time, because they mostly wait.
+
+    Gives what each test printed, or how it failed.
+    """
+    listed = sh(sys.executable, "-m", "pytest", "--collect-only", "-q", *selection)
+    nodes = [line for line in listed.splitlines() if "::" in line]
+
+    def run(node: str) -> str | AssertionError:
+        try:
+            return pytest("-rP", *selection[:-1], node)
+        except AssertionError as error:
+            return error
+
+    with ThreadPoolExecutor(8) as pool:
+        return dict(zip(nodes, pool.map(run, nodes), strict=True))
+
+
+PROBLEMS = "abrp.malformed || _ws.malformed || _ws.lua.error"  # a TShark filter
 
 
 def tshark(capture: Path, *argv: str) -> str:
