@@ -56,6 +56,11 @@ class _WithPeer(H11Protocol):
         connection = transport.get_extra_info("ssl_object")
         self.app_state = {**self.app_state, "peer": connection and peer_name(connection)}
 
+    def shutdown(self) -> None:
+        super().shutdown()
+        if self.transport.is_closing():  # nothing is under way here
+            self.transport.abort()  # or TLS waits until the client says goodbye, too
+
 
 class Listener(uvicorn.Server):
     """Serves one app with `serve([socket])`, until `should_exit` is set."""

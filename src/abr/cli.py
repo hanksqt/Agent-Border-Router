@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import signal
 import sys
 import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Protocol
 
 import typer
 
@@ -30,14 +32,59 @@ app.add_typer(key, name="key")
 app.add_typer(grant, name="grant")
 
 
+OPERATORS_MISTAKES = (OSError, ValueError, codec.WireError, codec.UnusableRoute)
+
+
 @contextmanager
-def _one_line_errors() -> Iterator[None]:
+def _one_line_errors(kinds: tuple[type[Exception], ...] = OPERATORS_MISTAKES) -> Iterator[None]:
     """What an operator can get wrong ends in one line, not in a traceback."""
     try:
         yield
-    except (OSError, ValueError, codec.WireError, codec.UnusableRoute) as error:
+    except kinds as error:
         typer.echo(f"error: {error}", err=True)
         raise typer.Exit(1) from None
+
+
+class Service(Protocol):
+    async def run(self) -> None: ...
+    def stop(self) -> None: ...
+
+
+def _serve(service: Service) -> None:
+    """Runs it until somebody stops this process."""
+
+    async def main() -> None:
+        for number in (signal.SIGINT, signal.SIGTERM):
+            asyncio.get_running_loop().add_signal_handler(number, service.stop)
+        await service.run()
+
+    with _one_line_errors((OSError,)):  # a port that is taken. Everything else is a bug
+        asyncio.run(main())
+
+
+@app.command()
+def gateway(
+    config: Annotated[Path, typer.Option(help="The YAML file, usually /etc/abr/gateway.yaml.")],
+) -> None:
+    """Run a gateway."""
+    from abr.gateway import Gateway  # here, so that all other commands start faster
+
+    with _one_line_errors():
+        service = Gateway(config)
+    _serve(service)
+
+
+@app.command()
+def agent(
+    config: Annotated[Path, typer.Option(help="The YAML file, usually /etc/abr/agent.yaml.")],
+) -> None:
+    """Run a lab agent."""
+    from abr.agent.server import LabAgent
+    from abr.config import AgentConfig, load
+
+    with _one_line_errors():
+        service = LabAgent(load(config, AgentConfig))
+    _serve(service)
 
 
 @key.command("new")

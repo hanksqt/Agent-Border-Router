@@ -56,6 +56,7 @@ class ManagerConfig:
     client_context: ssl.SSLContext
     neighbors: Iterable[SessionConfig]
     find: Callable[[str], Awaitable[tuple[str, int]]]  # address and port of a neighbor
+    on_down: Callable[[str], None] = lambda domain: None  # after the core knows it
 
 
 class Core(Protocol):
@@ -244,6 +245,7 @@ class SessionManager:
                     case SessionDown(why):
                         self._events.write("session_down", neighbor=peer.name, why=why)
                         self._core.neighbor_down(peer.name)
+                        self._config.on_down(peer.name)
                     case Deliver(UnusableRoute() as error):
                         self._core.unusable(peer.name, error)
                     case Deliver(Update() as update):

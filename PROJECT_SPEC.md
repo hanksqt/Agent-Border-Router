@@ -1396,7 +1396,7 @@ One YAML file, `/etc/abr/gateway.yaml`, checked with pydantic. Unknown keys are 
 | `neighbors[].import`, `neighbors[].export` | nothing allowed | Lists of 3.15 |
 | `neighbors[].prefer` | 0 | 0 to 99 |
 | `neighbors[].max_routes` | 1000 | |
-| `neighbors[].address` | none | Replaces the DNS lookup |
+| `neighbors[].address` | none | Replaces the DNS lookup, with the default ports |
 | `agents[].name`, `agents[].url`, `agents[].server_name` | required | One entry per agent |
 | `agents[].capabilities[].name`, `.grant`, `.safe` | required, required, false | Grant is a file |
 | `request_start_limit` | 10 | Seconds, Section 3.20 |
@@ -1679,7 +1679,9 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.health` | `AgentMonitor(url, wire, on_up, on_down)` with `run()`, `up`, `card`, and `failed_now(why)` for refused connections | 6 |
 | `abr.events` | `EventLog.write(ev, **fields)`, one JSON line each | 3 |
 | `abr.cli` | The typer app. Every phase adds its commands | 1 on |
-| `abr.config`, `abr.admin`, `abr.gateway` | Config models, admin API, wiring | 6 |
+| `abr.config` | `load(file, kind)` for the kinds `GatewayConfig`, `AgentConfig` and `ClientConfig`. All problems of a file come in one error | 6 |
+| `abr.gateway` | `Gateway(file)` with `run()` and `stop()`: all parts wired together. A gateway that stops first answers the requests under way (at most 5 s), then ends its sessions | 6 |
+| `abr.admin` | The admin API of 4.12 | 6 |
 | `abr.agent.server` | `LabAgent(config)` with `run()` and `stop()`: the lab agent on the A2A SDK, writes every message id it handled to a file | 6 |
 | `abr.noc.client` | `connect(capability)`, `send(...)`, the name mapping transport of 4.10 | 6 |
 | `abr.noc.load` | Load generator with fixed send times (Section 7.6) | 7 |

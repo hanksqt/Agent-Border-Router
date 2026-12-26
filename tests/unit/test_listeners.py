@@ -3,13 +3,14 @@
 import asyncio
 import signal
 import socket
+import time
 import tracemalloc
 
 import httpx
 import pytest
 from hops import says
 from network import EAST
-from sessions import context
+from sessions import context, until
 from stage import APPLY, Stage, done, error_of, message, rpc
 
 from abr import transport
@@ -121,6 +122,16 @@ async def test_a_request_that_never_ends_does_not_keep_the_gateway_from_stopping
         asking = client.post(URL, content=rpc("SendMessage", message()))
         response = await asyncio.wait_for(asking, 2)
     assert response.status_code == 500  # no JSON-RPC, so the outcome is unknown
+
+
+async def test_nobody_waits_for_idle_connections_when_the_gateway_stops(stage):
+    """A client does not look at them, so it would not say goodbye before it needs one again."""
+    async with stage.listening() as client:
+        assert (await client.get("/catalog")).status_code == 200
+        client.listener.should_exit = True
+        started = time.monotonic()
+        await until(lambda: not client.listener.server_state.connections)
+        assert time.monotonic() - started < 1
 
 
 async def test_a_request_may_finish_when_the_gateway_stops(stage):

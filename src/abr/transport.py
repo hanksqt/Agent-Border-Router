@@ -4,10 +4,17 @@ from __future__ import annotations
 
 import ssl
 from collections.abc import Callable
+from typing import NamedTuple
 
 import httpx
 
 KEEP = 20.0  # seconds an idle connection stays open. MUST be less than the server's 75
+
+
+class Place(NamedTuple):
+    address: str
+    port: int
+    source: str | None = None  # our own address for it, if that matters
 
 
 class ByAddress(httpx.AsyncBaseTransport):
@@ -19,13 +26,11 @@ class ByAddress(httpx.AsyncBaseTransport):
 
     def __init__(
         self,
-        find: Callable[[str], tuple[str, int] | None],
+        find: Callable[[str], Place | None],
         context: ssl.SSLContext,  # for this transport only, httpx sets its ALPN
-        source: str | None = None,
     ) -> None:
         self.find = find
         self._context = context
-        self._source = source
         self._pools: dict[str, httpx.AsyncHTTPTransport] = {}
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -38,12 +43,12 @@ class ByAddress(httpx.AsyncBaseTransport):
                 verify=self._context,
                 trust_env=False,
                 limits=httpx.Limits(keepalive_expiry=KEEP),
-                local_address=self._source,
+                local_address=place.source,
             )
         return await self._pools[name].handle_async_request(
             httpx.Request(
                 request.method,
-                request.url.copy_with(host=place[0], port=place[1]),
+                request.url.copy_with(host=place.address, port=place.port),
                 headers=request.headers,  # they already say Host: name
                 stream=request.stream,
                 extensions={**request.extensions, "sni_hostname": name},

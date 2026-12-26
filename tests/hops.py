@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from sessions import address, context
 
 from abr.pki import client_context, server_context
-from abr.transport import ByAddress
+from abr.transport import ByAddress, Place
 
 GATEWAY, AGENT = 8443, 9443
 
@@ -103,8 +103,9 @@ def place(name):
 
 def transport(folder, domain, find=place, ca="ca"):
     """What the gateway of a domain uses to reach others."""
-    return ByAddress(
-        find,
-        context(client_context, folder, domain, "http/1.1", ca),
-        address(domain),
-    )
+
+    def found(name):
+        there = find(name)
+        return there and Place(*there, address(domain))
+
+    return ByAddress(found, context(client_context, folder, domain, "http/1.1", ca))

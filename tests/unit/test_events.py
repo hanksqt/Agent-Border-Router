@@ -1,5 +1,6 @@
 """The event log of Section 4.13."""
 
+import errno
 import io
 import json
 
@@ -27,6 +28,15 @@ def test_an_event_is_in_the_file_as_soon_as_it_is_written(tmp_path):
     with (tmp_path / "events.jsonl").open("w") as stream:
         EventLog("east.example", stream).write("started")
         assert json.loads((tmp_path / "events.jsonl").read_text())["ev"] == "started"
+
+
+def test_a_full_disk_does_not_stop_anything(caplog):
+    class Full(io.StringIO):
+        def flush(self):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    EventLog("east.example", Full()).write("session_up")
+    assert "the event session_up is lost: [Errno 28] No space left on device" in caplog.text
 
 
 def test_values_that_json_does_not_know_are_written_as_text():

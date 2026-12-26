@@ -2,15 +2,74 @@
 
 from __future__ import annotations
 
+import os
 import ssl
+from collections.abc import Callable, Hashable, Iterable
+from ipaddress import IPv4Address
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal, Self
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, FilePath, IPvAnyAddress
+import yaml
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    FilePath,
+    PlainValidator,
+    ValidationError,
+    model_validator,
+)
 
 from abr import pki
+from abr.core.checks import Mode, Policy
+from abr.names import Capability, check_domain
+from abr.wire.messages import Role
 
-Port = Annotated[int, Field(ge=1, le=65535)]
+SESSION_PORT = 61179
+DATA_PORT = 8443
+
+
+def load[T: Section](file: Path, kind: type[T]) -> T:
+    """Raises OSError if it cannot be read, and ValueError with a line for each problem."""
+    try:
+        return kind.model_validate(yaml.safe_load(file.read_text()))
+    except ValidationError as error:
+        problems = [
+            ": ".join([*filter(None, [".".join(map(str, found["loc"]))]), found["msg"]])
+            for found in error.errors()
+        ]
+    except (yaml.YAMLError, UnicodeDecodeError) as error:
+        problems = [str(error)]
+    raise ValueError("\n  ".join([f"{file}:", *problems]).replace("Value error, ", ""))
+
+
+def _capability(value: object) -> Capability:
+    return Capability.parse(str(value))
+
+
+def _entry(text: str) -> str:
+    """One entry of an import or export list (Section 3.15)."""
+    if text.endswith("/"):
+        check_domain(text[:-1])
+    elif text != "*":
+        Capability.parse(text)
+    return text
+
+
+def _agent_url(text: str) -> str:
+    url = urlsplit(text)
+    if url.scheme != "https" or url.username is not None or url.query or url.fragment:
+        raise ValueError("expected a URL like https://10.20.0.10:9443/")
+    IPv4Address(url.hostname or "")
+    _ = url.port  # raises ValueError if it is none
+    return text
+
+
+type Port = Annotated[int, Field(ge=1, le=65535)]
+type Name = Annotated[str, AfterValidator(check_domain)]  # of a domain or a host
+type List = tuple[Annotated[str, AfterValidator(_entry)], ...]
 
 
 class Section(BaseModel):
@@ -23,16 +82,124 @@ class Tls(Section):
     ca: FilePath
 
     def server(self, alpn: str) -> ssl.SSLContext:
-        return pki.server_context(self.certificate, self.key, self.ca, alpn)
+        return self._context(pki.server_context, alpn)
 
     def client(self, alpn: str) -> ssl.SSLContext:
-        return pki.client_context(self.certificate, self.key, self.ca, alpn)
+        return self._context(pki.client_context, alpn)
+
+    def _context(
+        self, build: Callable[[Path, Path, Path, str], ssl.SSLContext], alpn: str
+    ) -> ssl.SSLContext:
+        try:
+            return build(self.certificate, self.key, self.ca, alpn)
+        except ssl.SSLError as error:  # it does not say which file
+            raise ValueError(f"{self.certificate}, its key or its CA: {error}") from None
+
+
+class Wan(Section):
+    address: IPv4Address  # outgoing connections use it too
+    session_port: Port = SESSION_PORT
+    data_port: Port = DATA_PORT
+
+
+class Lan(Section):
+    address: IPv4Address
+    port: Port = 8443
+
+
+class Trust(Section):
+    anchors: FilePath
+    domains: FilePath
+
+
+class Neighbor(Section):
+    domain: Name
+    local_role: Literal["provider", "customer", "peer"]  # what we are to them
+    imports: List = Field(default=(), alias="import")
+    exports: List = Field(default=(), alias="export")
+    prefer: int = Field(default=0, ge=0, le=99)
+    max_routes: int = Field(default=1000, ge=1)
+    address: IPv4Address
+
+    @property
+    def policy(self) -> Policy:
+        return Policy(Role[self.local_role.upper()], self.imports, self.exports, self.prefer)
+
+
+class Offer(Section):
+    name: Annotated[Capability, PlainValidator(_capability)]
+    grant: FilePath
+    safe: bool = False
+
+
+class Agent(Section):
+    name: str
+    url: Annotated[str, AfterValidator(_agent_url)]
+    server_name: Name  # in its certificate
+    capabilities: tuple[Offer, ...]
+
+    @property
+    def place(self) -> tuple[str, int]:
+        url = urlsplit(self.url)
+        return url.hostname or "", url.port or 443
+
+
+class Lab(Section):
+    """Switches for experiments (Section 4.16)."""
+
+    mode: Mode = Mode.PATH
+    leak_check: bool = True
+    tls_key_log: Path | None = None
+
+    @model_validator(mode="after")
+    def _only_in_the_lab(self) -> Self:
+        if os.environ.get("ABR_LAB") != "1":
+            raise ValueError("lab switches need ABR_LAB=1 in the environment")
+        return self
+
+
+class GatewayConfig(Section):
+    domain: Name
+    wan: Wan
+    lan: Lan
+    tls: Tls
+    domain_key: FilePath
+    trust: Trust
+    hold_time: int = Field(default=3, ge=3, le=65535)
+    route_lifetime: int = Field(default=60, ge=10, le=3600)
+    neighbors: tuple[Neighbor, ...] = ()
+    agents: tuple[Agent, ...] = ()
+    request_start_limit: float = Field(default=10, gt=0)
+    state_dir: Path = Path("/var/lib/abr")
+    admin_socket: Path = Path("/run/abr/admin.sock")
+    event_log: Path | None = None
+    lab: Lab | None = None
+
+    @model_validator(mode="after")
+    def _fits_together(self) -> Self:
+        domains = [neighbor.domain for neighbor in self.neighbors]
+        if self.domain in domains:
+            raise ValueError(f"{self.domain} cannot be its own neighbor")
+        _only_once("two neighbors are", domains)
+        hosts = [f"gw.{domain}" for domain in domains]
+        _only_once("two hosts are", [*hosts, *(agent.server_name for agent in self.agents)])
+        offers = [offer.name for agent in self.agents for offer in agent.capabilities]
+        _only_once("two agents offer", offers)
+        return self
 
 
 class AgentConfig(Section):
     name: str
-    gateway: str  # the name in its certificate. Nobody else may ask
-    address: IPvAnyAddress
+    gateway: Name  # in its certificate. Nobody else may ask
+    address: IPv4Address
     port: Port = 9443
     tls: Tls
     executions: Path  # one line for every message it worked on
+
+
+def _only_once(what: str, things: Iterable[Hashable]) -> None:
+    seen: set[Hashable] = set()
+    for thing in things:
+        if thing in seen:
+            raise ValueError(f"{what} {thing}")
+        seen.add(thing)

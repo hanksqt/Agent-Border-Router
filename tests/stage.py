@@ -17,7 +17,7 @@ from abr.dataplane.listeners import Listener, lan_app, wan_app
 from abr.dataplane.owners import Owners
 from abr.names import Capability
 from abr.pki import client_context, server_context
-from abr.transport import ByAddress
+from abr.transport import ByAddress, Place
 
 APPLY = Capability.parse("netops.example/change.apply")
 DIAG = Capability.parse("netops.example/diag.path")
@@ -130,7 +130,7 @@ class Stage:
             place = sock.getsockname()
             serving = asyncio.create_task(listener.serve([sock]))
             tls = context(client_context, self.certificates, f"{who}.{self.domain}", "http/1.1", ca)
-            transport = ByAddress(lambda name: place, tls)
+            transport = ByAddress(lambda name: Place(*place), tls)
             url = f"https://gw.{self.domain}"
             async with httpx.AsyncClient(transport=transport, base_url=url) as client:
                 client.listener, client.place = listener, place
