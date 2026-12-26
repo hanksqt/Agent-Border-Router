@@ -116,6 +116,7 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D103 | The version becomes 1.0.0 before the last runs and not with the tag | Set it in Phase 13 | `src/abr/__init__.py` belongs to the code that every run record names. Changing it afterwards would make all of them old |
 | D104 | The lab agent keeps its newest 10,000 tasks. Once it had to drop one, an unknown context id gets an error | Keep every task, as it did until Phase 12 | After 230 runs agent-east had 32,343 tasks in a file with 163,125 lines and needed 17 s to start. The lab waits 15 s, so the next group of scenarios stopped after its first run |
 | D105 | An unknown outcome only counts as settled if the execution log of the agent says the same as the agent did | Every final answer counts, as it was until Phase 12 | The goal is that nobody sends a change again that was done. An agent that forgot it would say "never done", and the number of settled outcomes would have looked just as good |
+| D106 | Since version 1.0.0 the protocol is in `docs/protocol.md`, and Section 3 of the spec stays what I built from | One text | The spec also talks about phases, tests and the lab, which a reader of the protocol does not need. A unit test compares `docs/protocol.md` and the Internet-Draft with the code, so neither can drift away from it |
 
 ## Measured in Phase 8
 

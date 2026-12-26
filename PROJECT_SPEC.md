@@ -466,7 +466,7 @@ Copy this table into `docs/decisions.md` in Phase 1 and add to it while building
 
 ## 3. ABRP protocol specification
 
-This section is the source for the Internet-Draft (Phase 13). All numbers are in network byte order. MUST, SHOULD and MAY follow RFC 2119 and RFC 8174.
+This section is what I built from. Since version 1.0.0 the protocol is described in `docs/protocol.md`, and a change goes there first. All numbers are in network byte order. MUST, SHOULD and MAY follow RFC 2119 and RFC 8174.
 
 ### 3.1 Terms
 
@@ -2438,7 +2438,7 @@ Only after v1.0.0, each as its own small project with its own check.
 | Interop | `make tck`, `make interop-dns` | Kit and library, each in its own environment | Every push | A2A conformance, DNS-AID discovery |
 | Lab | `tests/lab`, `lab` | Docker, containerlab | Laptop only | Topology, network faults, all numbers in the report |
 
-1. Every reason code, every error code and every notification code appears in at least one test. A unit test compares the enums in the code with the tables in `docs/protocol.md`.
+1. Every reason code, every error code and every notification code appears in at least one test. `tests/unit/test_documents.py` compares `docs/protocol.md` with the code: names, codes, sizes, limits and test vectors.
 2. Coverage: 90 percent of lines for `abr.wire`, `abr.crypto`, `abr.core` and `abr.session.fsm`, 80 percent overall.
 3. Tests never use the network outside loopback. For Claude they use the real SDK with a transport that makes up the answers. Only `--brain claude` and `make brain-eval BRAIN=claude` ask the real one.
 

@@ -2,13 +2,13 @@
 
 | File | Content |
 |---|---|
-| `vectors.json` | The test vectors of `PROJECT_SPEC.md`, Section 3.27: keys, 7 messages, and the hashes and signatures behind them |
+| `vectors.json` | The test vectors of [the protocol, Section 27](../../docs/protocol.md#27-test-vectors): keys, 7 messages, and the hashes and signatures behind them |
 | `abrp-clear.pcap` | The same 7 messages, one per TCP segment, without TLS |
 | `abrp-tls.pcapng` | A real session between east and hub, inside TLS. The TLS keys are in the file, so Wireshark can decrypt it |
 
 The private keys in `vectors.json` are seeds like 32 times `01`. Anybody can guess them, so use them for tests only.
 
-The spec prints the UPDATE with two hops only as a SHA-256. I put its octets together from the first UPDATE and signature 2, and they give that hash.
+That section prints the UPDATE with two hops only as a SHA-256. I put its octets together from the first UPDATE and signature 2, and they give that hash.
 
 To make `abrp-clear.pcap` again, run this in the root of the repo:
 
