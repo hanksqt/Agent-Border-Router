@@ -1593,10 +1593,11 @@ The attack tool runs inside gw-rogue, through the admin socket, and only when th
 |---|---|---|---|
 | H1 | Origin hijack | `change.apply.srlinux`, path rogue, grant signed by rogue's own key | `grant_unknown_key` |
 | H1b | Copied grant | `change.apply.srlinux`, path rogue, east's real grant | `origin_mismatch` |
-| H2 | Forged path | `change.apply.srlinux`, path east then rogue, east's real grant, invented signature for east | `unknown_key` or `bad_hop_signature` |
+| H2 | Forged path | `change.apply.srlinux`, path east then rogue, east's real grant, invented signature for east | `bad_hop_signature` |
+| H2c | The same with a key ID that east does not have | As H2, and the hop of east names rogue's key | `unknown_key` |
 | H2b | Shortened path | A real route through hub with hub's hop removed | `bad_hop_signature` |
 | H3 | Leak | `change.apply` as learned from hub, sent on to noc with a correct signature | `route_leak` |
-| H3b | Wrong direction | H3 with direction 0 claimed for its own hop | `direction_mismatch` |
+| H3b | Wrong direction | H3 with direction 2 claimed for its own hop. Then the path 0, 2, 2 is a clean one | `direction_mismatch` |
 | H4 | Hidden withdrawal | Run on gw-hub: it stops passing withdrawals on, then agent-west dies. Only west offers `host.isolate`, so noc keeps a dead route | `expired` once the lifetime is over |
 | H5 | Transit that does not validate | H1 while gw-hub runs in mode `off` and rogue is only connected to hub | `grant_unknown_key` at noc |
 | H6 | Strict import list | H1 while noc accepts only `rogue.example/` from rogue and signature checks are off | `policy_denied` |
@@ -2238,7 +2239,7 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
    5. Capture H1 and H3 and look at both in Wireshark.
 5. **Watch out for:**
    1. Wait until gw-rogue has probed its own agent. Before that it has no card digest, clients get a 502 and it looks as if the defense had worked. That happened to me.
-   2. An attack route expires after 60 s like any other. Send it again every 20 s in longer runs.
+   2. An attack route expires after 60 s like any other. A core that lies in its export decision sends it again every 20 s without a word of extra code.
    3. For H2 try both variants, a made up key ID (`unknown_key`) and east's real key ID with a made up signature (`bad_hop_signature`).
    4. For H3, H5 and H7 shut the session between noc and east first. The direct route is always better, and the attack would look harmless. For H5 shut noc and rogue too.
    5. Test the leak check in mode `path`. In the other modes directions can be invented.

@@ -63,7 +63,12 @@ class Gateway:
             self._opened = opened.pop_all()
 
         self.events = EventLog(config.domain, log)
-        self.core = RoutingCore(core_config, keys, time, self.events)
+        if config.lab:  # nobody else loads the attack tool (Section 4.16)
+            from abr.lab import attacks
+
+            self.core: RoutingCore = attacks.Core(self.lab, core_config, keys, time, self.events)
+        else:
+            self.core = RoutingCore(core_config, keys, time, self.events)
         self._agents = {agent.server_name: Place(*agent.place) for agent in config.agents}
         self._discovery = Discovery(config.neighbors, config.dns, str(wan.address), self.events)
         self._transport = ByAddress(self._place, http_client)

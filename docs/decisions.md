@@ -81,6 +81,7 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D68 | The load generator starts each request when it is due | Start a task for every request at the beginning, and let it wait | 1260 tasks need 18 ms to start, so the first request of N1 left 18 ms late, and 20 is the limit |
 | D70 | An attack is one more lab switch, and `abr reload` ends it | Its own part of the admin API with a list of attacks that are going on | There is one way back, which is the file. `abr lab heal` takes it for all five gateways, so nobody has to know what a scenario that was interrupted has left behind |
 | D71 | `attacker` needs a restart, unlike the other switches | Let `POST /lab` change it too | Then the line in the file would protect nothing |
+| D72 | H3b claims direction 2 for its last hop | Direction 0, as Section 4.16 had it | With 0 the path is 0, 2, 0, and the leak check would refuse it as well. With 2 it is 0, 2, 2, which is a clean path. Only the comparison with our own relationship finds that lie, so this is the attack that check 19 is there for |
 
 ## Measured in Phase 8
 
