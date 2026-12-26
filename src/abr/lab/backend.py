@@ -30,6 +30,8 @@ READY = 15.0  # seconds
 STOP = 5.0
 
 NOC, EAST, WEST, HUB = "noc.example", "east.example", "west.example", "hub.example"
+ROGUE = "rogue.example"
+LIES = ("H1", "H1b", "H2", "H2b", "H2c", "H3", "H3b")  # what gw-rogue can tell gw-noc
 # Section 4.5: the best routes of gw-noc in a healthy lab, with their paths, nearest domain first
 ROUTES = {
     "netops.example/change.apply": [EAST],
@@ -215,7 +217,7 @@ class Backend(ABC):
             return [str(error)]
         return []
 
-    # Section 4.15
+    # Sections 4.15 and 4.16
 
     def faults(self) -> dict[str, Callable[[], object]]:
         return {
@@ -226,6 +228,10 @@ class Backend(ABC):
             "F6": self._drain_and_stop,
             "F7": lambda: self.signal("agent-hub", Signals.SIGKILL),
             "F8": lambda: self.admin(NOC, "POST", "/neighbor", domain=EAST, action="shut"),
+            "H0": partial(self._attack, ROGUE, "H0"),
+            **{kind: partial(self._lie, kind) for kind in LIES},
+            "H4": self._hide_a_withdrawal,
+            "H7": partial(self._attack, HUB, "H7"),
         }
 
     def fault(self, name: str) -> float:
@@ -241,6 +247,23 @@ class Backend(ABC):
         self.admin(EAST, "POST", "/drain")
         time.sleep(2)
         self.signal("agent-east", Signals.SIGTERM)
+
+    def _attack(self, domain: str, kind: str) -> None:
+        self.admin(domain, "POST", "/lab", attack=kind)
+
+    def _lie(self, kind: str) -> None:
+        """Returns when gw-noc has heard it. A run without the lie would look like a defense."""
+        self._attack(ROGUE, kind)
+        self.wait([self.gateways[NOC], self.gateways[ROGUE], "agent-rogue"], self._no_lie)
+
+    def _no_lie(self) -> list[str]:
+        routes = self.admin(NOC, "GET", "/routes")["routes"]
+        heard = any(ROGUE in one["path"] for one in routes)
+        return [] if heard else [f"gw-noc has heard nothing from {ROGUE}"]
+
+    def _hide_a_withdrawal(self) -> None:
+        self._attack(HUB, "H4")
+        self.signal("agent-west", Signals.SIGKILL)
 
     def collect(self, folder: Path, start: float) -> None:
         """All events and all executions since then, each in one file and in their order."""

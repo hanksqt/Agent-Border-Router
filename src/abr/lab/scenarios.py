@@ -23,7 +23,7 @@ from pydantic import AfterValidator, field_validator, model_validator
 from abr import ROOT, LabNotReady, jsonl
 from abr.config import Name, OfferName, Section
 from abr.dataplane.errors import Code
-from abr.lab.backend import NOC, Backend
+from abr.lab.backend import NOC, ROGUE, Backend
 from abr.names import Capability
 
 FILE = ROOT / "lab/scenarios.yaml"
@@ -92,6 +92,14 @@ def measure(
                 agents[request["task"]].add(one["agent"])
     times = Counter(one["message"] for one in executions)
 
+    refused = Counter(
+        one["reason"]
+        for one in events
+        if one["domain"] == NOC
+        and one["t"] < healed
+        and (one["ev"] == "route_refused" or one.get("reason") == "CARD_DIGEST_MISMATCH")
+    )
+
     return {
         "requests": len(requests),
         "failed": len(failed),
@@ -109,6 +117,8 @@ def measure(
         "twice": sum(count > 1 for count in times.values()),
         "moved": sum(len(names) > 1 for names in agents.values()),
         "late": len(late),
+        "seen": sum((one["ev"], one["domain"]) == ("seen", ROGUE) for one in events),
+        "refused": dict(refused),
     }
 
 
@@ -119,6 +129,7 @@ def problems(
     events: Collection[Record],
     drops: Collection[tuple[str, str]],
     lateness: float,
+    shut: Collection[tuple[str, str]],
 ) -> list[str]:
     """Why a run does not count (Section 7.6)."""
     found = []
@@ -128,12 +139,12 @@ def problems(
         found.append(f"{len(bad)} of {len(off)} messages were not sent on time, {worst}")
     if early := sum(bool(one["error"]) and one["sent"] + one["seconds"] < t0 for one in requests):
         found.append(f"{early} messages failed before the fault")
-    may_end = {tuple(sorted(pair)) for pair in drops}
+    may_end, closed = ({tuple(sorted(pair)) for pair in pairs} for pairs in (drops, shut))
     ended = set()
     for one in events:
         if one["ev"] == "session_down" and one["t"] < healed:
             pair = tuple(sorted((one["domain"], one["neighbor"])))
-            if one["t"] < t0 or pair not in may_end:
+            if pair not in closed and (one["t"] < t0 or pair not in may_end):
                 ended.add(pair)
     return found + [f"the session of {one} with {other} ended" for one, other in sorted(ended)]
 
@@ -143,30 +154,42 @@ def verdict(record: Record) -> tuple[bool, str]:
     if record["problems"]:
         return False, f"does not count: {', '.join(record['problems'])}"
     metrics, at_most, at_least = record["metrics"], record["at_most"], record["at_least"]
-    shown = {*at_most, *at_least, *record["show"]}
+    shown = dict.fromkeys([*at_least, *at_most, *record["show"]])  # in this order
     missed = []
     for name, limit in at_most.items():
-        value = _value(metrics, name)
+        value = value_of(metrics, name)
         if value is None or value > limit:
             missed.append(f"{name} is {value}, the limit is {limit:g}")
     for name, limit in at_least.items():
-        value = _value(metrics, name)
+        value = value_of(metrics, name)
         if value is None or value < limit:
             missed.append(f"{name} is {value}, but at least {limit:g} has to be")
     path, wanted = metrics["path"], record["path"]
-    if wanted and path is None:
-        missed.append(f"the path did not change to {wanted}")
-    elif wanted and path != wanted:
-        missed.append(f"the path is {path} and not {wanted}")
+    if wanted is not None and path is None:
+        missed.append(f"the path did not change to {wanted or 'none'}")
+    elif wanted is not None and path != wanted:
+        missed.append(f"the path is {path or 'none'} and not {wanted or 'none'}")
 
     said = []
     if "failed" in shown:
         limit = f" (limit {at_most['failed']:g})" if at_most.get("failed") else ""
         said.append(f"{metrics['failed']} of {metrics['requests']} failed{limit}")
+    if "requests" in shown:
+        said.append(f"{metrics['requests']} messages sent")
+    for name in shown:
+        if name.startswith("by."):
+            said.append(f"{value_of(metrics, name)} answered by {name[3:]}")
+    if "seen" in shown:
+        said.append(f"{metrics['seen']} seen by gw-rogue")
+    if metrics["refused"]:
+        said.append(f"refused as {' and '.join(metrics['refused'])}")
     if "unknown" in shown:
         said.append(f"{metrics['unknown']} outcome unknown")
     if "reroute" in at_most and metrics["reroute"] is not None:
         said.append(f"reroute {metrics['reroute']:.2f} s (limit {at_most['reroute']:g})")
+    if "control_reroute" in at_most and metrics["control_reroute"] is not None:
+        limit = f"(limit {at_most['control_reroute']:g})"
+        said.append(f"last route change after {metrics['control_reroute']:.2f} s {limit}")
     if "asked_again" in shown:
         said.append(f"{metrics['asked_again']} asked again")
     if "lost" in shown:
@@ -183,7 +206,7 @@ def verdict(record: Record) -> tuple[bool, str]:
     return not missed, "; ".join(filter(None, [", ".join(said), *missed]))
 
 
-def _value(metrics: Record, name: str) -> Any:
+def value_of(metrics: Record, name: str) -> Any:
     """A metric that counts several things has a part for each, as in by.agent-west."""
     first, dot, part = name.partition(".")
     return metrics[first].get(part, 0) if dot else metrics[first]
@@ -214,6 +237,9 @@ class Scenario(Section):
     seconds: float = 12
     work: float = 0.02  # seconds
     pause: float | None = None  # seconds until each task gets a second message
+    fault_first: bool = False  # before the first request, and not 3 s after it
+    switches: dict[Name, dict[str, Any]] = {}  # of the gateways, for this run (Section 4.16)
+    shut: tuple[tuple[Name, Name], ...] = ()  # sessions that are closed before anything begins
     path: str | None = None
     drops: tuple[tuple[Name, Name], ...] = ()
     at_most: Limits = {}
@@ -288,12 +314,18 @@ class Runner:
         backend, one = self._backend, scenario
         backend.up()
         start = time.time()
-        when = f"{datetime.fromtimestamp(start, UTC):%Y%m%dT%H%M%SZ}"
-        run = f"{when}-{backend.name}-{name}-{number}"
+        when = f"{datetime.fromtimestamp(start, UTC):%Y%m%dT%H%M%S.%f}"[:-3]  # milliseconds
+        for domain, switches in one.switches.items():
+            backend.admin(domain, "POST", "/lab", **switches)
+        for domain, neighbor in one.shut:
+            backend.admin(domain, "POST", "/neighbor", domain=neighbor, action="shut")
+        wrong: list[str] = []
+        t0 = backend.fault(one.fault) if one.fault_first else None
+
+        run = f"{when}Z-{backend.name}-{name}-{number}"
         folder = self._runs / run
         folder.mkdir(parents=True)
         file = folder / "requests.jsonl"
-
         plan = ["--rate", one.rate, "--seconds", one.seconds, "--work", one.work]
         plan += [] if one.pause is None else ["--pause", one.pause]
         command = backend.noc("load", str(one.capability), *map(str, plan))
@@ -304,17 +336,18 @@ class Runner:
             ) as load,
         ):
             try:
-                backend.wait([], partial(self._no_answer, load, file))
-                wrong = [f"before the fault, {one}" for one in backend.missing()]
-                first = next(jsonl.read(file))["planned"]
-                time.sleep(max(0.0, first + FAULT_AFTER - time.time()))
-                t0 = backend.fault(one.fault)
+                if t0 is None:
+                    backend.wait([], partial(self._no_answer, load, file))
+                    wrong = [f"before the fault, {one}" for one in backend.missing()]
+                    first = next(jsonl.read(file))["planned"]
+                    time.sleep(max(0.0, first + FAULT_AFTER - time.time()))
+                    t0 = backend.fault(one.fault)
                 _, said = load.communicate(timeout=one.seconds + (one.pause or 0) + PATIENCE)
             except subprocess.TimeoutExpired:
                 raise LabNotReady("abr noc load did not end") from None
             finally:
                 load.kill()
-        if load.returncode:
+        if load.returncode and one.at_most.get("requests") != 0:  # with 0 it has to give up
             wrong.append(_failed(said))
 
         healed = time.time()
@@ -345,7 +378,8 @@ class Runner:
             "at_least": one.at_least,
             "show": one.show,
             "lateness": lateness,
-            "problems": wrong + problems(t0, healed, requests, events, one.drops, lateness),
+            "problems": wrong
+            + problems(t0, healed, requests, events, one.drops, lateness, one.shut),
         }
         (folder / "run.json").write_text(json.dumps(record, indent=2) + "\n")
         return record

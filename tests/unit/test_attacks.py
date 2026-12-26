@@ -141,6 +141,17 @@ def test_one_lie_is_one_message():
 
 
 @pytest.mark.parametrize("kind", ["H1", "H1b", "H2", "H2b", "H2c", "H3", "H3b"])
+def test_the_digest_is_always_that_of_the_real_card(kind):
+    """A card is public. gw-rogue shows a copy, and nobody can see a difference in it."""
+    arena = Arena(**CHECKS["off"])
+    arena.claim()
+    arena.attack(kind)
+    [lie] = [one.route for one in arena[NOC].candidates() if one.via == ROGUE]
+    real = arena[NOC].best_exact(APPLY).route
+    assert lie.origin.card_digest == real.origin.card_digest != b"r" * 32
+
+
+@pytest.mark.parametrize("kind", ["H1", "H1b", "H2", "H2b", "H2c", "H3", "H3b"])
 def test_a_lie_lives_for_as_long_as_the_attack(kind):
     arena = Arena(**CHECKS["off"])
     arena.cut(NOC, EAST)
@@ -158,24 +169,24 @@ def test_a_lie_lives_for_as_long_as_the_attack(kind):
 
 
 def test_there_is_no_lie_before_the_own_agent_is_up():
-    """Without the digest of its card nobody could use the route, and that looks like a defense."""
+    """Nobody would answer the requests, and that looks like a defense."""
     arena = Arena(**CHECKS["off"])
     arena.attack("H1")
     assert arena.from_rogue() == {}
     arena.claim()
     assert arena.path(SRLINUX) == [ROGUE]
-    assert arena[NOC].best_exact(SRLINUX).route.origin.card_digest == b"r" * 32
 
 
 def test_what_was_not_heard_cannot_be_copied():
     arena = Arena(**CHECKS["off"])
     arena.claim()
     arena.cut(HUB, ROGUE)
-    for kind in ("H1b", "H2", "H2b", "H2c", "H3", "H3b"):
+    for kind in ("H1", "H1b", "H2", "H2b", "H2c", "H3", "H3b"):
         arena.attack(kind)
         assert arena.from_rogue() == {}
-    arena.attack("H1")
-    assert arena.path(SRLINUX) == [ROGUE]
+    arena.connect((HUB, ROGUE))
+    arena.settle()
+    assert arena.from_rogue().keys() == {str(APPLY)}
 
 
 @pytest.mark.parametrize("kind", [None, "H0"])
@@ -264,6 +275,30 @@ async def test_the_agent_of_rogue_does_what_was_meant_for_others(rogue, kind, or
         response = await ask(rogue, SRLINUX, origin)
     assert response.headers["abrp-served-by"] == ROGUE
     assert [asked.path for asked in agent.asked] == ["/"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "origin"), [("H1", ROGUE), ("H1b", ROGUE), ("H2", EAST), ("H2c", EAST)]
+)
+async def test_and_shows_the_card_of_the_others(rogue, kind, origin):
+    """Hub is asked as if gw-rogue wanted it for itself, or it would see a loop."""
+    rogue.net.attack(kind)
+    card = b'{ "name": "agent-east" }'
+    headers = {"abrp_via": f"{NOC}, {HUB}", "abrp_requested": str(SRLINUX), "abrp_origin": origin}
+    async with rogue.hop(HUB, says(http(card))) as hub:
+        response = await rogue.get("wan", f"/fwd/{SRLINUX}{PATH}", f"gw.{HUB}", **headers)
+    assert (response.status_code, response.content) == (200, card)
+    [asked] = hub.asked
+    assert asked.path == f"/fwd/{APPLY}{PATH}"
+    assert (asked.headers["abrp-via"], asked.headers["abrp-origin"]) == (ROGUE, EAST)
+    assert asked.headers["abrp-requested"] == str(APPLY)
+
+
+async def test_its_own_clients_see_its_own_agent(rogue):
+    """As long as it does not attack."""
+    async with rogue.hop(HUB, says(http(b'{ "name": "agent-east" }'))) as hub:
+        response = await rogue.get("lan", f"/cap/{SRLINUX}{PATH}", f"ops.{ROGUE}")
+    assert (response.status_code, hub.asked) == (200, [])
 
 
 async def test_a_leaked_request_passes_through_rogue(rogue):

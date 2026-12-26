@@ -1604,9 +1604,9 @@ The attack tool is a routing core and a forwarder of its own (`abr.lab.attacks`)
 | H6 | Strict import list | H1 while noc accepts only `rogue.example/` from rogue and signature checks are off | `policy_denied` |
 | H7 | Changed card | gw-hub changes the agent card on its way | `CARD_DIGEST_MISMATCH` |
 
-For H3, H5 and H7 the session between noc and east is shut first, otherwise the direct route wins anyway. For H5 the session between noc and rogue is shut too, so rogue is connected to hub only.
+H0 is no attack at all, for comparison. For H2b, H3, H3b, H5 and H7 the session between noc and east is shut first, otherwise the direct route wins anyway. For H5 the session between noc and rogue is shut too, so rogue is connected to hub only.
 
-When a request comes in, the attacker counts it (`seen`), and agent-rogue answers it if it is the origin of the lie. In H2 the lie names east, so gw-rogue ignores `ABRP-Origin`. A leaked request goes on to hub.
+When a request comes in, the attacker counts it (`seen`), and agent-rogue answers it if it is the origin of the lie. In H2 the lie names east, so gw-rogue ignores `ABRP-Origin`. A leaked request goes on to hub. For the card gw-rogue shows a copy of the real one, and its lies carry the digest of it. A card is public. With its own card the thief would lose H5, because gw-noc compares it with the digest that east has signed.
 
 `abr lab fault H1` and the others start an attack and return when gw-noc has heard the lie. `abr attack stop` ends it, and `abr reload` or `abr lab heal` set all switches back to what the file says.
 
@@ -2551,7 +2551,7 @@ There is no second ABRP implementation to test against. Say so in the README. Th
 4. **`unknown`.** Requests that ended with `OUTCOME_UNKNOWN`. Expected about request rate times task duration when a process is killed. When it is frozen, only requests on connections that were open already can end like that. A new connection never finishes its TLS handshake, so nothing was sent and the request may take another way.
 5. **`twice`.** Message ids that appear more than once in all agents' execution logs together. This is the only proof against double execution, because client and gateways can both be wrong.
 6. **`settled`, `late`.** Unknown outcomes for which asking gave a final answer. Requests that an agent started more than the start limit plus 1 s after they were sent, from the same execution logs.
-7. **`answered by rogue`, `seen by rogue`.** The answer text names the agent. gw-rogue counts requests on its WAN listener.
+7. **`answered by rogue`, `seen by rogue`.** The answer text names the agent. gw-rogue counts requests on its WAN listener. `refused` counts what gw-noc refused before the healing, by reason: routes, and cards with a wrong digest. Every run with a defense needs at least one, because an attack that never arrived looks the same otherwise.
 8. **`control_reroute`, `path`.** From `t0` to gw-noc's last `best_changed` event for this capability before the healing, and the path in it, nearest domain first. All containers share the host's clock, so times can be compared. A fault scenario names the path that has to come out. Otherwise a fault that does nothing would look like a success.
 9. **Idle detection.** The same faults without any load, measured with `control_reroute`. Live requests speed up detection, so both numbers belong in the report.
 10. Every scenario runs 5 times. The report shows median, lowest and highest, never only the best run.
@@ -2567,7 +2567,7 @@ Sections 4.15 and 4.16 define the faults and attacks, Section 8.1 the targets. G
 
 | Group | Scenarios | Backend |
 |---|---|---|
-| `ci` | F1, F2, F3, F4, F6, F7, F8, H1, H2, H3, H5, D1, D2 | local |
+| `ci` | F1, F2, F3, F4, F6, F7, F8, H1, H2, H3, H5, each attack also without its defense, D1, D2 | local |
 | `faults` | F1 to F8, N1, N2, N3 | clab |
 | `attacks` | H0 to H7 | both |
 | `baselines` | B1, B2, D1, D2, D3, C1, C2 | clab |
@@ -2753,14 +2753,14 @@ Detection without any traffic, local, 5 runs each: agent killed 2.3 to 3.0 s, ag
 | D3 no limit | Requests without a start limit | At least 1 late | 2 of 3 and 2 of 2 abandoned requests ran, 26 s after they were sent | `late` |
 | D3 ABRP | Start limit of 10 s | 0 late | 0 late, 2 refused as `TOO_LATE`, both runs | `late` |
 
-**Attacks** (100 requests each, requests answered by rogue, for H3 seen by rogue). The columns are mode `off`, `origin` and `path` with `leak_check` off, then `path` with `leak_check` on.
+**Attacks** (100 requests each, requests answered by rogue, for H3 seen by rogue). The columns are mode `off`, `origin` and `path` with `leak_check` off, then `path` with `leak_check` on. In `lab/scenarios.yaml` they are `H1-off`, `H1-origin`, `H1-path` and `H1`.
 
 | ID | Attack | Checks off | Grants only | Grants and signed paths | Plus leak check | Refused as |
 |---|---|---|---|---|---|---|
 | H0 | None | 0 | 0 | 0 | 0 | |
 | H1 | More specific name, own grant | 100 | 0 | 0 | 0 | `grant_unknown_key` |
-| H2 | Forged path with east's grant | 100 | 100 | 0 | 0 | `unknown_key` |
-| H3 | Real route leaked to noc | 100 (inferred) | 100 (inferred) | 100 | 0 | `route_leak` |
+| H2 | Forged path with east's grant | 100 | 100 | 0 | 0 | `bad_hop_signature`, H2c `unknown_key` |
+| H3 | Real route leaked to noc | 100 | 100 | 100 | 0 | `route_leak` |
 
 | ID | Question | Target | Sandbox |
 |---|---|---|---|

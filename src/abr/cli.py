@@ -502,7 +502,7 @@ def lab_status(backend: WhichLab = "local") -> None:
 
 @lab.command("fault")
 def lab_fault(
-    name: Annotated[str, typer.Argument(help="F1 to F8, or N1 to N3 (Section 4.15).")],
+    name: Annotated[str, typer.Argument(help="As in Sections 4.15 and 4.16: F1 to F8, H1 ...")],
     backend: WhichLab = "local",
 ) -> None:
     """Break something. `abr lab heal` undoes it."""

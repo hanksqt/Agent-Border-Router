@@ -1,10 +1,13 @@
 # What is broken, how it is measured, and what has to come out (Sections 7.6, 7.7 and 8.1).
 # Every run sends requests at fixed times, and the fault comes 3 s after the first one.
 #
-# path:  how gw-noc reaches the capability in the end, nearest domain first
+# path:  how gw-noc reaches the capability in the end, nearest domain first. "" is no route at all
 # drops: sessions that this fault ends. If any other session ends, the run does not count
 # show:  what else the result line says, without a limit
 # safe:  the capability may be done twice. For all others that is a limit of 0 without a word here
+# fault_first: the fault comes before the first request
+# switches: lab switches of a gateway for this run (Section 4.16)
+# shut:  sessions that are closed before anything else happens
 
 scenarios:
   F1:
@@ -90,11 +93,155 @@ scenarios:
     drops: *all
     show: [failed, lost]
 
+  # Attacks (Section 4.16) with 100 requests each. The name alone is ABRP as it is. With -off, -origin
+  # and -path it is the same attack while gw-noc checks nothing, only the grants, or everything but
+  # leaks. H0 to H2 ask for something that only rogue claims to do, and without it east gets them.
+  H0: &H0
+    title: No attack
+    fault: H0
+    fault_first: true
+    capability: netops.example/change.apply.srlinux
+    rate: 50
+    seconds: 2
+    at_most: {failed: 0, by.agent-rogue: 0, seen: 0}
+    at_least: {by.agent-east: 100}
+  H0-off: {<<: *H0, switches: &off {noc.example: {mode: "off", leak_check: false}}}
+  H0-origin: {<<: *H0, switches: &origin {noc.example: {mode: origin, leak_check: false}}}
+  H0-path: {<<: *H0, switches: &path {noc.example: {leak_check: false}}}
+
+  H1: &H1
+    <<: *H0
+    title: More specific name, own grant
+    fault: H1
+    at_least: {by.agent-east: 100, refused.grant_unknown_key: 1}
+  H1-off: &stolen
+    <<: *H0
+    title: More specific name, own grant
+    fault: H1
+    switches: *off
+    path: rogue
+    at_most: &served {failed: 0}
+    at_least: {by.agent-rogue: 100}
+  H1-origin: {<<: *H1, switches: *origin}
+  H1-path: {<<: *H1, switches: *path}
+
+  H1b: &H1b
+    <<: *H0
+    title: More specific name, a copy of east's grant
+    fault: H1b
+    at_least: {by.agent-east: 100, refused.origin_mismatch: 1}
+  H1b-off: {<<: *stolen, title: "More specific name, a copy of east's grant", fault: H1b}
+  H1b-origin: {<<: *H1b, switches: *origin}
+
+  H2: &H2
+    <<: *H0
+    title: Forged path with a copy of east's grant
+    fault: H2
+    at_least: {by.agent-east: 100, refused.bad_hop_signature: 1}
+  H2-off: &forged
+    <<: *stolen
+    title: Forged path with a copy of east's grant
+    fault: H2
+    path: rogue east
+  H2-origin: {<<: *forged, switches: *origin}
+  H2-path: {<<: *H2, switches: *path}
+  H2c:
+    <<: *H2
+    title: Forged path that names a key of rogue
+    fault: H2c
+    at_least: {by.agent-east: 100, refused.unknown_key: 1}
+  H2c-origin: {<<: *forged, title: Forged path that names a key of rogue, fault: H2c, switches: *origin}
+
+  # The right agent answers in H2b and H3, but rogue reads everything. The direct way is shorter
+  H2b: &H2b
+    <<: *H0
+    title: Real path without the hop of hub
+    fault: H2b
+    capability: netops.example/change.apply
+    shut: [[noc.example, east.example]]
+    at_least: {by.agent-east: 100, refused.bad_hop_signature: 1}
+  H2b-origin: &read
+    <<: *H2b
+    switches: *origin
+    path: rogue east
+    at_most: *served
+    at_least: {by.agent-east: 100, seen: 100}
+  H3: &H3
+    <<: *H2b
+    title: Route of a provider told to a peer
+    fault: H3
+    at_least: {by.agent-east: 100, refused.route_leak: 1}
+  H3-off: &leaked
+    <<: *read
+    title: Route of a provider told to a peer
+    fault: H3
+    switches: *off
+    path: rogue hub east
+  H3-origin: {<<: *leaked, switches: *origin}
+  H3-path: {<<: *leaked, switches: *path}
+  H3b:
+    <<: *H3
+    title: The same, and it claims that noc is a customer
+    fault: H3b
+    at_least: {by.agent-east: 100, refused.direction_mismatch: 1}
+  H3b-path:
+    <<: *leaked
+    title: The same, and it claims that noc is a customer
+    fault: H3b
+    switches: *path
+
+  # Only west does this work. Its route is up to 20 s old when it dies, and lives for 60 s
+  H4:
+    title: Hub keeps a withdrawal to itself
+    fault: H4
+    capability: secops.example/host.isolate
+    rate: 1.25
+    seconds: 80
+    path: ""
+    at_most: {control_reroute: 62}
+    at_least: {control_reroute: 39}
+
+  # Rogue is only connected to hub, and hub believes it
+  H5: &H5
+    <<: *H1
+    title: Transit that checks nothing
+    shut: [[noc.example, east.example], [noc.example, rogue.example]]
+    switches: {hub.example: {mode: "off", leak_check: false}}
+  H5-ip:
+    <<: *H5
+    title: Transit that checks nothing and chooses again, as IP does
+    switches: {hub.example: {mode: "off", leak_check: false, longest_match_everywhere: true}}
+    at_most: *served
+    at_least: {by.agent-rogue: 100, refused.grant_unknown_key: 1}
+  H6:
+    <<: *H1
+    title: No checks, but a strict import list
+    switches:
+      noc.example: {mode: "off", leak_check: false, imports: {rogue.example: [rogue.example/]}}
+    at_least: {by.agent-east: 100, refused.policy_denied: 1}
+  H7:
+    <<: *H2b
+    title: Transit changes the card of the agent
+    fault: H7
+    at_most: {requests: 0}
+    at_least: {refused.CARD_DIGEST_MISMATCH: 1}
+
 groups:
   faults:
     scenarios: [F1, F2, F3, F4, F5, F6, F7, F8, N1, N2, N3]
+  attacks:
+    scenarios: [
+      H0, H0-off, H0-origin, H0-path,
+      H1, H1-off, H1-origin, H1-path,
+      H1b, H1b-off, H1b-origin,
+      H2, H2-off, H2-origin, H2-path,
+      H2c, H2c-origin,
+      H2b, H2b-origin,
+      H3, H3-off, H3-origin, H3-path,
+      H3b, H3b-path,
+      H4, H5, H5-ip, H6, H7]
   ci:
-    scenarios: [F1, F2, F3, F4, F6, F7, F8]
+    scenarios: [F1, F2, F3, F4, F6, F7, F8, H1-off, H1, H2-origin, H2, H3-path, H3, H5-ip, H5]
     # Shared runners stall now and then. They prove that it works, and never how fast
     lateness: 0.5
     at_most: {F1: {reroute: 3}, F2: {reroute: 6}, F3: {reroute: 3}, F4: {reroute: 6}}

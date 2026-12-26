@@ -51,30 +51,33 @@ class Core(RoutingCore):
         return update
 
     def _export(self, domain: str, name: Capability) -> Route | None:
-        lie = self._lie()
+        lie = self.lie()
         if lie and lie.capability == name and domain not in [hop.domain for hop in lie.path]:
             return lie
         return super()._export(domain, name)
 
     def open_to(self, domain: str, name: Capability, via: str) -> bool:
-        lie = self._lie()  # who believes it may use it
+        lie = self.lie()  # who believes it may use it
         return (lie is not None and lie.capability == name) or super().open_to(domain, name, via)
 
-    def _lie(self) -> Route | None:
+    def real(self) -> Route | None:
+        """The route that our agent claims to do better."""
+        own = next(iter(self._local), None)
+        found = map(self._best.get, own.shorter_names()) if own else ()
+        return next((best.route for best in found if best and best.route.path), None)
+
+    def lie(self) -> Route | None:
         """What we tell our neighbors although we may not, without our own hop."""
         attack, private = self.lab().attack, self.config.private
-        own = next(iter(self._local.values()), None)
-        if not attack or not own:
+        own, real = next(iter(self._local.values()), None), self.real()
+        if not attack or not own or not real:
             return None
-        if attack == "H1":
-            return own
-        # The one that our agent claims to do better
-        found = map(self._best.get, own.capability.shorter_names())
-        real = next((best.route for best in found if best and best.route.path), None)
-        if not real:
-            return None
+        # Its card is public, so we show a copy. Our own one has another digest
+        own = replace(own, origin=replace(own.origin, card_digest=real.origin.card_digest))
         copied, origin = replace(own, grant=real.grant), real.path[0]
         match attack:
+            case "H1":
+                return own
             case "H1b":
                 return copied
             case "H2" | "H2c":
@@ -112,6 +115,10 @@ class Forwarder(forward.Forwarder):
         return super()._pinned(asked)
 
     async def _raw_card(self, asked: forward.Asked, hop: forward.Hop) -> bytes:
+        if self._core.lie() and (real := self._core.real()):
+            # A copy of the real one. We ask for it as if it was for ourselves
+            asked = replace(asked, wanted=real.capability, via=())
+            hop = self._look(real.capability) or hop
         card = await super()._raw_card(asked, hop)
         if self._core.lab().attack != "H7":
             return card

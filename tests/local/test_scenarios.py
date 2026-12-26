@@ -76,6 +76,9 @@ def test_a_run_and_its_four_files(lab, tmp_path):
         "seconds": 2,
         "work": 0.02,
         "pause": None,
+        "fault_first": False,
+        "switches": {},
+        "shut": [],
         "drops": [],
     }
     assert len(record["commit"].removesuffix("-dirty")) == 40
@@ -114,6 +117,15 @@ def test_a_run_that_does_not_count_is_repeated(lab, tmp_path):
     ended = "the session of east.example with noc.example ended"
     assert [one["problems"] for one in records] == [[ended]] * 3
     assert len(list((tmp_path / "runs").glob("*/run.json"))) == 3
+
+
+def test_runs_that_end_at_once(lab, tmp_path):
+    """Two of them can begin in the same second."""
+    nothing = Capability.parse("netops.example/nothing")
+    one = scenario("F8", capability=nothing, fault_first=True, drops=EAST_ENDS[:1])
+    records = list(Runner(lab, tmp_path / "runs").run("X1", one, 0.5, 1))
+    assert ["404" in " ".join(one["problems"]) for one in records] == [True] * 3
+    assert len(list((tmp_path / "runs").glob("*-local-X1-1/run.json"))) == 3
 
 
 def test_a_lab_that_is_not_healthy_before_the_fault(lab, tmp_path, monkeypatch):

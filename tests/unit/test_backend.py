@@ -1,9 +1,12 @@
 """What the lab says about itself, without a single process (Section 4.5)."""
 
+from typing import get_args
+
 import pytest
 from sessions import EAST, HUB, NOC, WEST
 
 from abr import LabNotReady
+from abr.config import Attack
 from abr.lab import backend, gen
 from abr.lab.backend import LocalBackend
 
@@ -67,6 +70,25 @@ def test_what_an_attack_has_left(tmp_path):
         "gw-hub has other switches than normal: attack",
         f"gw-noc refuses {APPLY}.srlinux from {ROGUE}: grant_unknown_key",
     ]
+
+
+def test_every_attack_is_a_fault(tmp_path):
+    lab = Canned(tmp_path, BEST, refused=[route(APPLY, [ROGUE], reason="origin_mismatch")])
+    for kind in get_args(Attack.__value__):
+        if kind != "H4":  # that one also kills an agent
+            lab.asked.clear()
+            lab.fault(kind)
+            attacker = HUB if kind == "H7" else ROGUE
+            assert lab.asked[0] == (attacker, "POST", "/lab", {"attack": kind})
+    assert "H4" in lab.faults()
+
+
+def test_a_lie_that_never_arrives(tmp_path, monkeypatch):
+    """A run would show no request at agent-rogue, and that looks like a defense."""
+    monkeypatch.setattr(backend, "READY", 0.1)
+    with pytest.raises(LabNotReady, match="after 0 s: gw-noc has heard nothing from rogue.example"):
+        Canned(tmp_path, BEST).fault("H1")
+    Canned(tmp_path, BEST).fault("H0")  # there is none
 
 
 def test_a_lab_that_never_gets_healthy(tmp_path, monkeypatch):

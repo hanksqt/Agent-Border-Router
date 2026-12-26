@@ -83,6 +83,9 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D70 | An attack is one more lab switch, and `abr reload` ends it | Its own part of the admin API with a list of attacks that are going on | There is one way back, which is the file. `abr lab heal` takes it for all five gateways, so nobody has to know what a scenario that was interrupted has left behind |
 | D71 | `attacker` needs a restart, unlike the other switches | Let `POST /lab` change it too | Then the line in the file would protect nothing |
 | D72 | H3b claims direction 2 for its last hop | Direction 0, as Section 4.16 had it | With 0 the path is 0, 2, 0, and the leak check would refuse it as well. With 2 it is 0, 2, 2, which is a clean path. Only the comparison with our own relationship finds that lie, so this is the attack that check 19 is there for |
+| D73 | A run with a defense has to show the refusal and its reason, and `abr lab fault H1` waits until gw-noc has heard the lie | Only count what reaches gw-rogue | If an attack never arrives, gw-rogue gets 0 requests too. gw-rogue also says nothing before its own agent is up, because then nobody could answer the requests |
+| D74 | `H1` is ABRP as it is, and `H1-off`, `H1-origin` and `H1-path` are scenarios of their own | One scenario that changes the mode on the way | Every run has one set of parameters in its record, and its name says which |
+| D75 | gw-rogue shows a copy of the real card, and its lies carry that digest | The card of agent-rogue | In the first run of H5 with IP style lookup gw-noc refused the card of agent-rogue, because east had signed another digest. That stops a careless thief. A card is public, so a careful one copies it, and then only the exact name keeps the requests away |
 
 ## Measured in Phase 8
 

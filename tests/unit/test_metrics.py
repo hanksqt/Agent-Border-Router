@@ -1,12 +1,15 @@
 """How a run is measured (Section 7.6), on records written by hand. The fault comes at 1000 s."""
 
+from typing import get_args
+
 import pytest
 import yaml
 from sessions import EAST, HUB, NOC, WEST
 
-from abr.config import load
+from abr.config import Attack, load
 from abr.lab.scenarios import FILE, Scenarios, measure, problems, verdict
 
+ROGUE = "rogue.example"
 APPLY, DIAG = "netops.example/change.apply", "netops.example/diag.path"
 T0, HEALED = 1000.0, 1009.0
 UNKNOWN = "OUTCOME_UNKNOWN"
@@ -183,11 +186,35 @@ def test_requests_without_a_task_are_not_one_task():
     assert measured(lines, executions=done)["moved"] == 0
 
 
+# seen and refused: what an attack gets
+
+
+def test_requests_that_an_attacker_has_seen():
+    seen = [event(1000 + n, "seen", ROGUE, capability=APPLY, who="gw.noc.example") for n in (1, 2)]
+    others = [event(1001, "seen", HUB, capability=APPLY), event(1001, "agent_up", ROGUE)]
+    assert measured(events=[*seen, *others])["seen"] == 2
+
+
+def test_why_gw_noc_has_refused_something():
+    """Routes, and cards that changed on their way. A request that failed is something else."""
+    events = [
+        *(event(1000 + n, "route_refused", reason="route_leak", neighbor=ROGUE) for n in (0, 5)),
+        event(1001, "route_refused", reason="origin_mismatch", neighbor=ROGUE),
+        event(1002, "request_failed", reason="CARD_DIGEST_MISMATCH", capability=APPLY),
+        event(1003, "request_failed", reason="NO_ROUTE", capability=APPLY),
+        event(1004, "route_refused", HUB, reason="loop", neighbor=ROGUE),
+        # The run is over, and gw-noc has its checks back
+        event(HEALED + 0.1, "route_refused", reason="unknown_key", neighbor=ROGUE),
+    ]
+    reasons = {"route_leak": 2, "origin_mismatch": 1, "CARD_DIGEST_MISMATCH": 1}
+    assert measured(events=events)["refused"] == reasons
+
+
 # Which runs do not count
 
 
-def judged(requests=(), events=(), *, drops=(), lateness=0.02):
-    return problems(T0, HEALED, requests, events, drops, lateness)
+def judged(requests=(), events=(), *, drops=(), lateness=0.02, shut=()):
+    return problems(T0, HEALED, requests, events, drops, lateness, shut)
 
 
 def test_a_good_run():
@@ -223,6 +250,8 @@ def test_sessions_that_may_end():
         "the session of east.example with hub.example ended"
     ]
     assert judged(events=[down(1009.5, HUB, WEST)]) == []  # that was the healing
+    assert judged(events=before, shut=drops) == []  # the scenario itself has closed it
+    assert judged(events=[down(999, HUB, EAST)], shut=drops) != []
 
 
 # Limits
@@ -230,7 +259,7 @@ def test_sessions_that_may_end():
 
 def record(metrics, at_most=None, at_least=None, path=None, show=()):
     """What a run.json says about its result."""
-    found = measured([request(999.9)] * 240) | metrics
+    found = measured([request(999.9)] * 240) | {"control_reroute": 0.2} | metrics
     return {
         "metrics": found,
         "t0": T0,
@@ -256,6 +285,11 @@ def test_within_the_limits():
         ({"failed": 3}, {"at_most": {"failed": 2}}, "failed is 3, the limit is 2"),
         ({"reroute": 0.51}, {"at_most": {"reroute": 0.5}}, "reroute is 0.51, the limit is 0.5"),
         ({"reroute": None}, {"at_most": {"reroute": 3}}, "reroute is None, the limit is 3"),
+        (
+            {"control_reroute": None},
+            {"at_most": {"control_reroute": 62}},
+            "control_reroute is None, the limit is 62",
+        ),
         ({"unknown": 0}, {"at_least": {"unknown": 1}}, "unknown is 0, but at least 1 has to be"),
         ({"slower": None}, {"at_least": {"slower": 0.02}}, "slower is None, but at least 0.02 has"),
         (
@@ -265,6 +299,15 @@ def test_within_the_limits():
         ),
         ({"path": "east"}, {"path": "hub west"}, "the path is east and not hub west"),
         ({"path": None}, {"path": "hub west"}, "the path did not change to hub west"),
+        ({"path": None}, {"path": ""}, "the path did not change to none"),
+        ({"path": "hub west"}, {"path": ""}, "the path is hub west and not none"),
+        ({"path": ""}, {"path": "hub west"}, "the path is none and not hub west"),
+        ({"by": {}}, {"at_least": {"by.agent-east": 1}}, "by.agent-east is 0, but at least 1 has"),
+        (
+            {"refused": {"route_leak": 1}},
+            {"at_least": {"refused.unknown_key": 1}},
+            "refused.unknown_key is 0, but at least 1 has to be",
+        ),
     ],
 )
 def test_beyond_the_limits(metrics, limits, why):
@@ -317,10 +360,34 @@ def test_a_run_that_does_not_count_is_never_a_success():
             "12 of 240 failed, 1 session lost in 60 s",
         ),
         ({"lost": 3}, {"show": ["lost"]}, "3 sessions lost in 60 s"),
+        (
+            {"failed": 0, "by": {"agent-rogue": 240}},
+            {"at_most": {"failed": 0}, "at_least": {"by.agent-rogue": 240}},
+            "0 of 240 failed, 240 answered by agent-rogue",
+        ),
+        (
+            {"failed": 0, "by": {"agent-east": 240}, "seen": 0, "refused": {"route_leak": 2}},
+            {
+                "at_most": {"failed": 0, "seen": 0, "by.agent-rogue": 0},
+                "at_least": {"by.agent-east": 240, "refused.route_leak": 1},
+            },
+            "0 of 240 failed, 240 answered by agent-east, 0 answered by agent-rogue,"
+            " 0 seen by gw-rogue, refused as route_leak",
+        ),
+        (
+            {"requests": 0, "refused": {"CARD_DIGEST_MISMATCH": 1}},
+            {"at_most": {"requests": 0}, "at_least": {"refused.CARD_DIGEST_MISMATCH": 1}},
+            "0 messages sent, refused as CARD_DIGEST_MISMATCH",
+        ),
+        (
+            {"control_reroute": 48.3214, "path": ""},
+            {"at_most": {"control_reroute": 62}, "path": ""},
+            "last route change after 48.32 s (limit 62)",
+        ),
     ],
 )
 def test_the_words_for_a_run(metrics, limits, text):
-    """As in the checks of Phases 7 and 8."""
+    """As in the checks of Phases 7 to 9."""
     assert verdict(record(metrics, **limits)) == (True, text)
 
 
@@ -333,7 +400,8 @@ def book():
 
 
 def test_the_limits_of_section_8_1(book):
-    chosen = {name: one for name, one, _ in book.choose(list(book.scenarios), None)}
+    names = [name for name in book.scenarios if name[0] in "FN"]
+    chosen = {name: one for name, one, _ in book.choose(names, None)}
     limits = {name: one.at_most for name, one in chosen.items()}
     safe = {"late": 0}
     once = safe | {"twice": 0, "moved": 0}
@@ -357,6 +425,85 @@ def test_the_limits_of_section_8_1(book):
     assert [name for name, one in chosen.items() if one.safe] == ["F7"]
 
 
+NOTHING, GRANTS, NO_LEAKS = (
+    {NOC: {"mode": "off", "leak_check": False}},
+    {NOC: {"mode": "origin", "leak_check": False}},
+    {NOC: {"leak_check": False}},
+)
+
+
+@pytest.mark.parametrize(
+    ("attack", "stolen", "refused"),
+    [  # the table of Section 8.1: who gets 100 requests in mode off, origin, path, and as it is
+        ("H0", (0, 0, 0, 0), None),
+        ("H1", (100, 0, 0, 0), "grant_unknown_key"),
+        ("H1b", (100, 0, None, 0), "origin_mismatch"),
+        ("H2", (100, 100, 0, 0), "bad_hop_signature"),
+        ("H2b", (None, 100, None, 0), "bad_hop_signature"),
+        ("H2c", (None, 100, None, 0), "unknown_key"),
+        ("H3", (100, 100, 100, 0), "route_leak"),
+        ("H3b", (None, None, 100, 0), "direction_mismatch"),
+    ],
+)
+def test_the_attacks_of_section_8_1(book, attack, stolen, refused):
+    """Rogue gets all or nothing, and what is refused has to be refused for this reason."""
+    names = {
+        f"{attack}{more}": (switches, count)
+        for more, switches, count in zip(
+            ("-off", "-origin", "-path", ""), (NOTHING, GRANTS, NO_LEAKS, {}), stolen, strict=True
+        )
+        if count is not None
+    }
+    known = [name for name in book.scenarios if name.partition("-")[0] == attack]
+    assert sorted(names) == sorted(known)
+    leaks = attack in ("H2b", "H3", "H3b")  # the right agent answers, and rogue reads it all
+    for name, one, _ in book.choose(list(names), None):
+        switches, count = names[name]
+        assert (one.fault, one.fault_first, one.switches) == (attack, True, switches)
+        assert one.rate * one.seconds == 100
+        assert one.shut == (((NOC, EAST),) if leaks else ())
+        assert str(one.capability) == (APPLY if leaks else f"{APPLY}.srlinux")
+        assert one.at_most["failed"] == 0
+        if count:
+            wanted = {"seen": 100, "by.agent-east": 100} if leaks else {"by.agent-rogue": 100}
+            assert one.at_least == wanted
+            assert one.path.startswith("rogue")
+        else:
+            assert one.at_most.items() >= {"seen": 0, "by.agent-rogue": 0}.items()
+            reasons = {f"refused.{refused}": 1} if refused else {}
+            assert one.at_least == {"by.agent-east": 100} | reasons
+
+
+def test_the_questions_of_section_8_1(book):
+    chosen = {name: one for name, one, _ in book.choose(["H4", "H5", "H5-ip", "H6", "H7"], None)}
+    seconds = {name: one.rate * one.seconds for name, one in chosen.items()}
+    assert set(seconds.values()) == {100}
+    h4 = chosen["H4"]
+    assert (h4.path, h4.at_most["control_reroute"], h4.fault_first) == ("", 62, False)
+    assert h4.seconds >= 3 + 62 + 2
+    assert str(h4.capability) == "secops.example/host.isolate"
+    for name, more, stolen in ("H5", {}, 0), ("H5-ip", {"longest_match_everywhere": True}, 100):
+        one = chosen[name]
+        assert one.shut == ((NOC, EAST), (NOC, ROGUE))
+        assert one.switches == {HUB: {"mode": "off", "leak_check": False} | more}
+        assert one.at_least["refused.grant_unknown_key"] == 1  # hub has believed it and told noc
+        assert (one.at_least if stolen else one.at_most)["by.agent-rogue"] == stolen
+    h6 = chosen["H6"]
+    assert h6.switches == {NOC: NOTHING[NOC] | {"imports": {ROGUE: ["rogue.example/"]}}}
+    assert h6.at_least == {"by.agent-east": 100, "refused.policy_denied": 1}
+    assert h6.at_most["by.agent-rogue"] == 0
+    h7 = chosen["H7"]
+    assert (h7.shut, h7.at_most["requests"]) == (((NOC, EAST),), 0)
+    assert h7.at_least == {"refused.CARD_DIGEST_MISMATCH": 1}
+
+
+def test_every_attack_has_its_scenarios(book):
+    attacks = [name for name in book.scenarios if name.startswith("H")]
+    assert list(book.groups["attacks"].scenarios) == attacks
+    faults = {book.scenarios[name].fault for name in attacks}
+    assert faults == set(get_args(Attack.__value__))
+
+
 def test_the_faults_of_the_containers(book):
     """The strict limits, unlike those for CI."""
     chosen = book.choose([], "faults")
@@ -366,7 +513,9 @@ def test_the_faults_of_the_containers(book):
 
 def test_a_group_has_its_own_limits(book):
     chosen = book.choose([], "ci")
-    assert [name for name, _, _ in chosen] == ["F1", "F2", "F3", "F4", "F6", "F7", "F8"]
+    faults = ["F1", "F2", "F3", "F4", "F6", "F7", "F8"]
+    attacks = ["H1-off", "H1", "H2-origin", "H2", "H3-path", "H3", "H5-ip", "H5"]
+    assert [name for name, _, _ in chosen] == faults + attacks
     assert {lateness for _, _, lateness in chosen} == {0.5}
     [(_, strict, lateness)] = book.choose(["F1"], None)
     assert lateness == 0.02
@@ -383,7 +532,7 @@ def test_a_group_has_its_own_limits(book):
     ("names", "group", "why"),
     [
         (["F9"], None, "there is no scenario F9, only F1, F2"),
-        ([], "all", "there is no group all, only faults, ci"),
+        ([], "all", "there is no group all, only faults, attacks, ci"),
         ([], None, "name scenarios or a group"),
     ],
 )
