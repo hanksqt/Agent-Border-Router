@@ -106,6 +106,7 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D93 | The key goes only to `api.anthropic.com`, and a key file that others can read is refused | Let the SDK take its settings from the environment | It reads `ANTHROPIC_BASE_URL` and proxy variables even when it gets the key as an argument. Then a variable decides who sees the key |
 | D94 | The evaluation of Claude names a hash over the prompt, the list and the tickets | The commit, like a run of the lab | Every commit would make it old, and asking again costs money. The hash is another one only if one of the three has changed |
 | D95 | The forced tool stays | Structured outputs, which Haiku 5.5 supports too | The comparison with the list in code is needed with both, and the forced tool was planned and tested |
+| D96 | `make tools` takes `tla2tools.jar` out of a numbered version of the TLA+ editor extension | The release page of TLA+, as Section 5.3 had it, or the older 1.7.4 | The project replaces the jar of its release v1.8.0 after every change, so on December 26 the checksum did not match any more and nobody could have run `make tools`. The extension has the very same file, and a published version of it stays. 1.7.4 does not know `ALIAS`, which prints the counterexamples |
 
 ## Measured in Phase 8
 

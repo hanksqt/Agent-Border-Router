@@ -1784,7 +1784,7 @@ All checked on December 25, 2026. Do not upgrade anything while building. If a p
 | Containerlab | 0.83.0 | Already on your machine | Lab |
 | Base image | `python:3.14.11-slim-trixie`, digest `sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0` | Used by AI-Fabric-Bench | Lab nodes |
 | CoreDNS | 1.15.0, `coredns_1.15.0_linux_amd64.tgz`, sha256 `2495c5b8f3fab6d0a336c397f1227b75406d86e6ec7125744a29df9e936ab8cd` | GitHub release of coredns/coredns | DNS |
-| tla2tools | 1.8.0, `tla2tools.jar`, sha256 `9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1` | github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar | Model checking |
+| tla2tools | 1.8.0 as of December 24, 2026, `tla2tools.jar`, sha256 `9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1` | Inside version 2026.12.242030 of the TLA+ extension on open-vsx.org, `tlaplus.vscode-ide-2026.12.242030.vsix`, sha256 `b77b8130cdca0ebf7f1927c6e8ea64ff3e72d262fe09f51fe85a7aebb0482232` | Model checking |
 | Java | OpenJDK 25 (`default-jre-headless`) | Ubuntu 26.04 package | TLC |
 | TShark with Lua 5.4 | 4.6.4 | Ubuntu 26.04 package `tshark` | Dissector |
 | kramdown-rfc | 1.7.31 (`ruby-kramdown-rfc2629`) | Ubuntu 26.04 package | Draft |

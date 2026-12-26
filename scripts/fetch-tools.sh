@@ -9,7 +9,12 @@ mkdir -p vendor
 COREDNS_TGZ=coredns_1.15.0_linux_amd64.tgz
 COREDNS_URL=https://github.com/coredns/coredns/releases/download/v1.15.0/$COREDNS_TGZ
 COREDNS_SHA256=2495c5b8f3fab6d0a336c397f1227b75406d86e6ec7125744a29df9e936ab8cd
-TLA_URL=https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+# The project puts a new jar into its release v1.8.0 after every change. The numbered versions of
+# its editor extension stay as they are, and this one has the jar of December 24, 2026
+TLA_VERSION=1.8.0
+TLA_VSIX=tlaplus.vscode-ide-2026.12.242030.vsix
+TLA_URL=https://open-vsx.org/api/tlaplus/vscode-ide/2026.12.242030/file/$TLA_VSIX
+TLA_VSIX_SHA256=b77b8130cdca0ebf7f1927c6e8ea64ff3e72d262fe09f51fe85a7aebb0482232
 TLA_SHA256=9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1
 TCK_URL=https://github.com/a2aproject/a2a-tck
 TCK_COMMIT=5e6f37c2d38eb3d7684686243c34d365c83df49b
@@ -42,7 +47,21 @@ coredns() {
 }
 
 tla() {
-  download "$TLA_URL" tla2tools.jar "$TLA_SHA256"
+  if matches vendor/tla2tools.jar "$TLA_SHA256"; then
+    echo "tla2tools.jar: already in vendor/, checksum matches"
+    return
+  fi
+  download "$TLA_URL" "$TLA_VSIX" "$TLA_VSIX_SHA256"
+  uv run --no-project python -Ic '
+import sys, zipfile
+sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read("extension/tools/tla2tools.jar"))
+' "vendor/$TLA_VSIX" >vendor/tla2tools.jar
+  if ! matches vendor/tla2tools.jar "$TLA_SHA256"; then
+    echo "tla2tools.jar: the one in $TLA_VSIX is not the one we expect" >&2
+    exit 1
+  fi
+  rm "vendor/$TLA_VSIX"
+  echo "tla2tools.jar: $TLA_VERSION unpacked, checksum matches"
 }
 
 tck() {

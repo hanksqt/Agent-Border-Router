@@ -169,7 +169,7 @@ def tools() -> tuple[bool, str]:
     wrong = [name for name, ok in same.items() if not ok]
     if wrong:
         return False, f"{' '.join(wrong)} differs from the pin, run make tools"
-    coredns, tla = (find(r"/v([\d.]+)/", pins[k]) for k in ("COREDNS_URL", "TLA_URL"))
+    coredns, tla = find(r"/v([\d.]+)/", pins["COREDNS_URL"]), pins["TLA_VERSION"]
     return True, f"coredns {coredns} and tla2tools {tla} in vendor/, checksums match"
 
 
