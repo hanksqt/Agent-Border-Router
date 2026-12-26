@@ -1438,7 +1438,7 @@ Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name 
 | `abr lab scenario ID...` | Runs scenarios of `lab/scenarios.yaml`, writes run records (4.13) and prints `PASS` or `FAIL` with the numbers. `--group` takes all scenarios of a group, with its limits. `--repeat N` gives N runs of each that count. Exit code 1 if a limit was missed |
 | `abr lab report` | Writes `REPORT.md`, `docs/img/baselines.svg` and two parts of the README, each between two marker comments, from the run records (7.6), and prints which of the three files are new. With `--check` it writes nothing. Then the exit code is 1 if a file says something else than the runs |
 | `abr lab capture` | Records what gw-noc exchanges with other domains, on eth1 of inet. `--seconds` 10, `--out` run/capture.pcapng, with the TLS keys inside. All sessions of gw-noc begin anew first, because TLS 1.3 cannot be decrypted without the handshake. Only in containers |
-| `abr switch [NAME=VALUE]...` | Changes lab switches (4.16) until the next `abr reload`, as in `abr switch mode=off leak_check=false`. Without a value it shows them |
+| `abr switch [NAME=VALUE]...` | Changes lab switches (4.16) until the next `abr reload`, as in `abr switch mode=off leak_check=false`. A value is JSON or a plain word, so a list needs its quotes: `'providers=["west.example"]'`. Without a value it shows them |
 | `abr attack KIND`, `abr attack stop` | Section 4.16, only with `ABR_LAB=1` |
 | `abr noc send CAPABILITY TEXT`, `abr noc ticket TEXT` | The client side: one request, a ticket. Every request gets its own context id, which is printed first. Exit code 1 means that it was not done, and 3 that nobody can say |
 | `abr noc load CAPABILITY` | Requests at fixed times: `--rate` 20 per second, `--seconds` 12, `--work` 0.02 seconds each. With `--pause S` every task gets a second message S seconds after the first. With `--ask` the client finds out what became of every request with an unknown outcome (3.20). `--straight` is for a file like `straight.yaml`: the requests go to an agent, without a gateway and without its card. Prints a line of `requests.jsonl` (4.13) for each message when its outcome is known |
@@ -1584,7 +1584,7 @@ The stand-in gets 13 of 20 [tested]. Tickets 3, 4, 7, 10, 14 and 16 are written 
 | N1 | Long distance: 10 ms extra per direction | not possible | on inet, eth1 to eth5: `tc qdisc add dev ethX root netem delay 10ms` |
 | N2 | One way loss: nothing reaches gw-east, but it can still send | not possible | on inet: `tc qdisc add dev eth2 root netem loss 100%` |
 | N3 | Bad line: 20 percent random loss for noc and east | not possible | on inet, eth1 and eth2: `tc qdisc add dev ethX root netem loss 20%` |
-| B2 | An operator corrects the directory | F1, and 1 s later `abr switch providers=[west.example]` at gw-noc | same |
+| B2 | An operator corrects the directory | F1, and 1 s later `abr switch 'providers=["west.example"]'` at gw-noc | same |
 | C1 | Many names at once | `abr switch extra=1000` at gw-east and gw-west in the same moment | same |
 | none | Nothing happens | | |
 
