@@ -71,6 +71,7 @@ select = ["E", "F", "W", "I", "UP", "B", "S"]
 [tool.ruff.lint.per-file-ignores]
 # The checks and tests start fixed tools by name, never anything that came from outside.
 "src/abr/checks/**" = ["S603", "S607"]
+"scripts/**" = ["S603"]
 "tests/**" = ["S101", "S311", "S603", "S607"]
 
 [tool.mypy]

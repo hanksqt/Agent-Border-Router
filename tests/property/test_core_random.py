@@ -87,25 +87,28 @@ def check_paths(network):
 
 
 def check_end(network, alive):
-    """Best routes lead to a living agent, and everybody who may have a route has one."""
+    """All and only those who may have a route have one, and it is the way that requests go."""
     for name in (APPLY, SRLINUX, DIAG):
         expected = may_have_a_route(network, {domain for what, domain in alive if what == name})
-        for domain in network.cores:
-            end = follow(network, domain, name)
-            if domain in expected:
-                assert (name, end) in alive, f"{domain} follows {name} to {end}"
-            else:
-                assert end is None, f"{domain} has a route for {name} that it may not have"
+        for domain, core in network.cores.items():
+            best = core.best_exact(name)
+            assert bool(best) == (domain in expected), f"{domain} has for {name}: {best}"
+            if best:
+                way = follow(network, domain, name)
+                assert way == best.path[::-1], f"{domain} has {best.path}, requests go {way}"
+                origin = way[-1] if way else domain
+                assert (name, origin) in alive, f"{domain} follows {name} to {origin}"
+                newest = network[origin].best_exact(name).route.origin
+                assert best.route.origin == newest, f"{domain} has an old route for {name}"
 
 
 def follow(network, domain, name):
-    """Where a request ends up that starts here."""
-    for _ in network.cores:
-        best = network[domain].best_exact(name)
-        if best is None or best.via == domain:
-            return best and domain
+    """The domains that a request for this name passes from here on."""
+    way = []
+    while (best := network[domain].best_exact(name)) and best.via != domain and len(way) < 9:
         domain = best.via
-    return "a circle"
+        way.append(domain)
+    return way
 
 
 def may_have_a_route(network, origins):

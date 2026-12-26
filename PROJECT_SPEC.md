@@ -818,7 +818,7 @@ A sender does not queue messages. For each neighbor it keeps a list of capabilit
 |---|---|
 | Header, or an UPDATE that cannot be split into withdrawn list and capability | NOTIFICATION, connection closed |
 | Attribute missing, twice, too short, too long, unknown and critical, hop count or lifetime or direction out of range | Treat as withdraw (RFC 7606): the capability's old route from this neighbor is removed, the session stays up |
-| A capability or domain that breaks the grammar of 3.2 | The route is ignored and logged as `bad_name`. The session stays up |
+| A capability or domain that breaks the grammar of 3.2 | The route is not used and logged as `bad_name`. If the capability itself is fine, its old route from this neighbor is removed. The session stays up |
 | Any check of 3.13 fails | The route is kept but not used |
 
 ### 3.19 Forwarding A2A requests
@@ -2452,7 +2452,7 @@ What the models leave out: timers and the hold time, lifetimes, several capabili
 | End | All links up, all messages delivered. More than 20,000 messages count as "never settles" |
 | Runs | 1,500 in `make check-p5`, 300 in `make test` |
 
-Checked after every step: no best route contains its own domain or any domain twice. Checked at the end: following best routes always reaches a live agent, and every domain that may have a route has one.
+Checked after every step: no best route contains its own domain or any domain twice. Checked at the end: every domain that may have a route has one and no other domain does. A request that follows the best routes passes exactly the domains of the path and reaches a live agent, and the route is the newest one of its origin.
 
 `scripts/planted-bugs.py` proves that these tests can fail:
 
