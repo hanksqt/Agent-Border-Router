@@ -18,6 +18,8 @@ TLA_VSIX_SHA256=b77b8130cdca0ebf7f1927c6e8ea64ff3e72d262fe09f51fe85a7aebb0482232
 TLA_SHA256=9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1
 TCK_URL=https://github.com/a2aproject/a2a-tck
 TCK_COMMIT=5e6f37c2d38eb3d7684686243c34d365c83df49b
+TCK_PYTHON=3.15.3
+TCK_BEFORE=2026-12-26T00:00:00Z
 
 matches() { # file sha256
   [ -f "$1" ] && echo "$2  $1" | sha256sum --check --status
@@ -70,11 +72,16 @@ tck() {
   fi
   if [ "$(git -C vendor/a2a-tck rev-parse HEAD)" = "$TCK_COMMIT" ] && [ -f vendor/a2a-tck/pyproject.toml ]; then
     echo "a2a-tck: already at $TCK_COMMIT"
-    return
+  else
+    git -C vendor/a2a-tck fetch -q origin "$TCK_COMMIT"
+    git -C vendor/a2a-tck checkout -q --detach "$TCK_COMMIT"
+    echo "a2a-tck: checked out $TCK_COMMIT"
   fi
-  git -C vendor/a2a-tck fetch -q origin "$TCK_COMMIT"
-  git -C vendor/a2a-tck checkout -q --detach "$TCK_COMMIT"
-  echo "a2a-tck: checked out $TCK_COMMIT"
+  # Its uv.lock has a gRPC without a wheel for Python 3.15, so take the newest set before that moment
+  uv venv -q --allow-existing --python "$TCK_PYTHON" vendor/tck-env
+  uv pip install -q --python vendor/tck-env --only-binary :all: --exclude-newer "$TCK_BEFORE" \
+    -r vendor/a2a-tck/pyproject.toml
+  echo "tck-env: Python $TCK_PYTHON with what the kit needs"
 }
 
 case "${1:-}" in

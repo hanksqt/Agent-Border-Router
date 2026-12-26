@@ -57,7 +57,6 @@ markers = [
     "property: random inputs and random histories",
     "dissector: needs tshark",
     "local: child processes on loopback",
-    "interop: needs the outside tools in vendor/",
     "lab: needs Docker and containerlab",
 ]
 

@@ -47,7 +47,7 @@ class LabAgent:
             jsonl.write(config.executions, [])  # better now than at the first request
             tasks = _Tasks(config.tasks)
             await tasks.load()
-            app = _only_for(config.gateway, _app(config, tasks))
+            app = only_for(config.gateway, _app(config, tasks))
             self._listener = Listener(app, config.tls.server("http/1.1"))
             await self._listener.serve([place])
 
@@ -165,7 +165,7 @@ def _app(config: AgentConfig, tasks: _Tasks) -> Starlette:
     return Starlette(routes=[*create_agent_card_routes(card), *create_jsonrpc_routes(handler, "/")])
 
 
-def _only_for(gateway: str, app: ASGIApp) -> ASGIApp:
+def only_for(gateway: str, app: ASGIApp) -> ASGIApp:
     """The gateways keep the tasks of clients apart, so nobody may go around them."""
 
     async def guarded(scope: Scope, receive: Receive, send: Send) -> None:

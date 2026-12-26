@@ -1680,7 +1680,7 @@ Agent-Border-Router/
     planted-bugs.py          Section 7.3
   src/abr/                   Section 5.2
   tests/
-    unit/  property/  dissector/  local/  interop/  lab/
+    unit/  property/  dissector/  local/  lab/
     golden/                  vectors.json, abrp-clear.pcap, abrp-tls.pcapng
     data/                    tickets.yaml
   specs/phase-N/plan.md      written by spec-to-tickets
@@ -1790,7 +1790,7 @@ All checked on December 25, 2026. Do not upgrade anything while building. If a p
 | TShark with Lua 5.4 | 4.6.4 | Ubuntu 26.04 package `tshark` | Dissector |
 | kramdown-rfc | 1.7.31 (`ruby-kramdown-rfc2629`) | Ubuntu 26.04 package | Draft |
 | A2A specification | 1.0.1 (May 26, 2026). 1.1.0 is a release candidate and not used | github.com/a2aproject/A2A | Data plane |
-| A2A conformance kit | commit `5e6f37c2d38eb3d7684686243c34d365c83df49b`, needs Python 3.15, tested with 3.15.3 | github.com/a2aproject/a2a-tck | Interop |
+| A2A conformance kit | commit `5e6f37c2d38eb3d7684686243c34d365c83df49b`, needs Python 3.15, tested with 3.15.3 and the newest wheels from before December 26, 2026 (UTC) | github.com/a2aproject/a2a-tck | Interop |
 | dns-aid | 0.28.1 at commit `a4e60639984e6aa93a63aaebfc7bf1a3f4b88e09`, which adds the `nameservers` argument | github.com/dns-aid/dns-aid-core | Interop |
 | actions/checkout | v7.0.1, `3d3c42e5aac5ba805825da76410c181273ba90b1` | GitHub | CI |
 | astral-sh/setup-uv | v10.4.2, `36300bab3f61b84e19f32b6bd26b7897f3c7e951` | GitHub | CI |
@@ -1808,7 +1808,7 @@ All checked on December 25, 2026. Do not upgrade anything while building. If a p
 | Script | `abr = "abr.cli:app"`, added in Phase 1 with the commands that exist, more in later phases |
 | Groups | `dev` (tests, lint, types), `draft` (xml2rfc), `report` (matplotlib) |
 | uv | `exclude-newer = "2026-12-26T00:00:00Z"`, so a fresh resolve gives the verified set |
-| pytest | `testpaths = ["tests"]`, `asyncio_mode = "auto"`, `timeout = 60`, markers `unit`, `property`, `dissector`, `local`, `interop`, `lab`, set automatically from the test's folder by `tests/conftest.py`. Default selection: `-m "unit or property"` |
+| pytest | `testpaths = ["tests"]`, `asyncio_mode = "auto"`, `timeout = 60`, markers `unit`, `property`, `dissector`, `local`, `lab`, set automatically from the test's folder by `tests/conftest.py`. Default selection: `-m "unit or property"` |
 | ruff | `line-length = 100`, `target-version = "py314"`, rules E, F, W, I, UP, B, S, with S101 allowed in tests |
 | mypy | `strict = true` on `src/abr` |
 
@@ -1830,7 +1830,7 @@ All checked on December 25, 2026. Do not upgrade anything while building. If a p
 | `capture` | tcpdump on inet for `DURATION` seconds, writes a pcapng with the TLS keys inside |
 | `tla`, `tla-full` | The quick set and the full set of 7.2 |
 | `planted-bugs` | Section 7.3 |
-| `tck` | A2A conformance kit through three domains |
+| `tck` | A2A conformance kit against its own agent, directly and through three domains |
 | `interop-dns` | DNS-AID library against our zones |
 | `brain-eval` | The 20 tickets, `python -m abr.checks.p11 $(BRAIN)`. `BRAIN=claude` needs a key, asks three times and writes the answers into `runs/` |
 | `report` | `abr lab report`: writes `REPORT.md`, its chart and the results in the README from `runs/` |

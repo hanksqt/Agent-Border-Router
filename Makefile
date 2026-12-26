@@ -3,7 +3,7 @@ UV ?= uv
 .DEFAULT_GOAL := help
 .PHONY: help setup tools tools-coredns tools-tla tools-tck lint test test-dissector tla tla-full \
 	planted-bugs lab-gen image lab-up lab-down capture local-up local-down scenarios report \
-	brain-eval clean check-all
+	brain-eval tck clean check-all
 
 help: ## show this list
 	@grep -hE '^[a-zA-Z0-9%-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 18
@@ -67,6 +67,9 @@ report: ## REPORT.md, its chart and the results in the README, all from runs/
 BRAIN ?= scripted
 brain-eval: ## 20 tickets for the ticket brain, BRAIN=claude asks Claude three times and needs a key
 	@$(UV) run python -m abr.checks.p11 $(BRAIN)
+
+tck: ## the A2A conformance kit against its own agent, alone and behind three gateways
+	@$(UV) run python -m abr.checks.p12 tck
 
 planted-bugs: ## 8 bugs, each in its own copy of the core: do the tests find them?
 	@$(UV) run python scripts/planted-bugs.py
