@@ -1447,7 +1447,7 @@ Every gateway writes one JSON object per line. All have `t` (seconds since 1970,
 | `session_up` | `neighbor`, `hold`, `ms` | T10 |
 | `session_down` | `neighbor`, `why` | Any way out of ESTABLISHED |
 | `session_replaced` | `neighbor` | T23 |
-| `route_refused` | `neighbor`, `capability`, `reason`, `path` | A check of 3.13 failed |
+| `route_refused` | `neighbor`, `capability`, `reason`, `path`, and `who` for codes 16 to 18 | A check of 3.13 failed |
 | `treat_as_withdraw`, `bad_name` | `neighbor`, `capability`, `why` | Section 3.18 |
 | `route_expired` | `neighbor`, `capability` | Lifetime ran out |
 | `best_changed` | `capability`, `via`, `path`, or `via` null | Only when neighbor or path changed, not on a refresh |
@@ -1458,7 +1458,7 @@ Every gateway writes one JSON object per line. All have `t` (seconds since 1970,
 | `owner_file_failed` | `error` | The memory of 3.21 could not be written |
 | `drain`, `undrain`, `reloaded` | `capabilities` | Operator |
 
-Task ids, message texts and keys never go into the log.
+`path` starts with the origin, as on the wire. Task ids, message texts and keys never go into the log.
 
 A scenario run writes `runs/<UTC time>-<backend>-<scenario>-<n>/`:
 
@@ -1660,7 +1660,7 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.session.fsm` | `SessionFsm(config, clock)` with `connected()`, `received(message)`, `closed(why)`, `tick()`, `shut()`, `replaced()`, `open()`, `sending()`, `sent()`, `accepts() -> bool`, `deadline() -> float or None`. The first six return a list of actions: `Dial`, `Send`, `Close`, `Reset`, `SessionUp`, `SessionDown`, `Deliver` | 3 |
 | `abr.session.manager` | `SessionManager(config, core, events)` with `run()`, `shut(domain)`, `open(domain)`, `state(domain)`. The only module that opens ABRP sockets | 3 |
 | `abr.core.reasons` | `Reason`, the 20 codes of 3.13 as an enum | 1 |
-| `abr.core.checks` | `judge(route, neighbor, context) -> Reason or None` | 5 |
+| `abr.core.checks` | `judge(route, neighbor, context) -> (Reason, domain) or None`, `Context(config, keys, now)`, `CoreConfig`, `Policy` (one neighbor's role, lists and `prefer`), `Mode`, `allows(entries, capability) -> bool` | 5 |
 | `abr.core.rib` | `RoutingCore(config, keys, clock, events)`, see below | 5 |
 | `abr.dataplane.forward` | `Forwarder.handle(request, side) -> response`, side is `lan` or `wan` | 6 |
 | `abr.dataplane.owners` | `Owners(file)`, `remember(kind, id, who, origin, name)`, `find(kind, id)`, `forget(kind, id)` | 6 |
