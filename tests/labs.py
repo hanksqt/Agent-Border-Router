@@ -24,6 +24,8 @@ def own_lab(folder):
             yield backend
         finally:
             backend.down()
+        for log in backend.run.glob("local/*/*.log"):
+            assert "Traceback" not in log.read_text(), f"{log}:\n{log.read_text()[-2000:]}"
 
 
 @contextlib.contextmanager

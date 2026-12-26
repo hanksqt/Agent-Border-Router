@@ -1,6 +1,8 @@
 """Every test gets the marker of its folder, so `-m local` selects tests/local and nothing else."""
 
+import logging
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -22,6 +24,27 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 @pytest.fixture
 def seeds(request: pytest.FixtureRequest) -> range:
     return range(*map(int, request.config.getoption("--seeds").split(":")))
+
+
+@pytest.fixture(autouse=True)
+def nothing_fails_unseen() -> Iterator[None]:
+    """asyncio only logs an error in a callback or in a task that nobody waits for.
+
+    Such a task is noticed when it is thrown away, so this can also be a test after the guilty one.
+    """
+    seen: list[str] = []
+
+    class Watch(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            text = self.format(record)
+            if "coro=<ActiveTask." not in text:  # the SDK logs the errors of its own tasks itself
+                seen.append(text)
+
+    watch, logger = Watch(logging.ERROR), logging.getLogger("asyncio")
+    logger.addHandler(watch)
+    yield
+    logger.removeHandler(watch)
+    assert not seen, "\n".join(seen)
 
 
 @pytest.fixture(scope="session")
