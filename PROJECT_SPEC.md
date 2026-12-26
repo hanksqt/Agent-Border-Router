@@ -1436,6 +1436,7 @@ Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name 
 | `abr lab status` | Every role, and what is wrong with sessions and routes. Also routes that gw-noc refuses, and gateways with other switches than normal. Exit code 2 if the lab is not healthy |
 | `abr lab fault ID`, `abr lab heal` | Sections 4.15 and 4.16 |
 | `abr lab scenario ID...` | Runs scenarios of `lab/scenarios.yaml`, writes run records (4.13) and prints `PASS` or `FAIL` with the numbers. `--group` takes all scenarios of a group, with its limits. `--repeat N` gives N runs of each that count. Exit code 1 if a limit was missed |
+| `abr lab report` | Writes `REPORT.md`, `docs/img/baselines.svg` and two parts of the README, each between two marker comments, from the run records (7.6), and prints which of the three files are new. With `--check` it writes nothing. Then the exit code is 1 if a file says something else than the runs |
 | `abr lab capture` | Records what gw-noc exchanges with other domains, on eth1 of inet. `--seconds` 10, `--out` run/capture.pcapng, with the TLS keys inside. All sessions of gw-noc begin anew first, because TLS 1.3 cannot be decrypted without the handshake. Only in containers |
 | `abr switch [NAME=VALUE]...` | Changes lab switches (4.16) until the next `abr reload`, as in `abr switch mode=off leak_check=false`. Without a value it shows them |
 | `abr attack KIND`, `abr attack stop` | Section 4.16, only with `ABR_LAB=1` |
@@ -1829,7 +1830,7 @@ All checked on December 25, 2026. Do not upgrade anything while building. If a p
 | `tck` | A2A conformance kit through three domains |
 | `interop-dns` | DNS-AID library against our zones |
 | `brain-eval` | The 20 tickets. `BRAIN=claude` needs a key |
-| `report` | Writes `REPORT.md`, charts and the README table from `runs/` |
+| `report` | `abr lab report`: writes `REPORT.md`, its chart and the results in the README from `runs/` |
 | `draft` | Builds the Internet-Draft into `build/draft/` |
 | `check-p%` | `uv run python -m abr.checks p$*` |
 | `check-all` | Every phase check built so far |
@@ -2285,7 +2286,7 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
    3. D1: F3 with tasks of 0.5 s, once with `naive_retry` and once with the ABRP rule. Count message ids in the agents' execution logs. D2: the same with the ABRP rule, gw-east starts again after 2 s, and the client asks for every unknown outcome. D3: F5 at 40 requests per second, healed after 14 s, observed for another 25 s, once with `no_start_limit` and once without.
    4. C1: 1,000 extra capabilities announced by east and west at the same moment. Time until gw-noc has a best route for all of them, memory and CPU of gw-hub, and the CPU that the refresh every 20 s costs afterwards. C2: median and 99th percentile of 300 requests with no task time: straight to the agent, through two gateways, through three.
    5. Repeat every scenario 5 times on the Containerlab backend. Report median, lowest and highest.
-   6. `abr lab report` builds `REPORT.md` from `runs/`: machine facts, versions, failover table, baseline chart (failed requests over time for B1, B2 and ABRP), attack table, double execution, scale, latency, limits. It also writes the results table into the README between two marker comments.
+   6. `abr lab report` builds `REPORT.md` from `runs/`: machine facts, versions, failover table, baseline chart (failed requests over time for B1, B2 and ABRP), attack table, double execution, scale, latency, limits. It also writes two parts of the README, each between two marker comments: three result lines with the chart, and the tables of 8.1 with the numbers. The chart is an SVG that the report writes itself, without a plotting library.
 5. **Watch out for:**
    1. In a baseline the other gateways must not help. My first baseline looked perfect because gw-east forwarded to west over ABRP behind its back.
    2. B2 needs more than 30 s after the fault, so run 45 s.
@@ -2562,7 +2563,7 @@ There is no second ABRP implementation to test against. Say so in the README. Th
 7. **`answered by rogue`, `seen by rogue`.** The answer text names the agent. gw-rogue counts requests on its WAN listener. `refused` counts what gw-noc refused before the healing, by reason: routes, and cards with a wrong digest. Every run with a defense needs at least one, because an attack that never arrived looks the same otherwise.
 8. **`control_reroute`, `path`.** From `t0` to gw-noc's last `best_changed` event for this capability before the healing, and the path in it, nearest domain first. All containers share the host's clock, so times can be compared. A fault scenario names the path that has to come out. Otherwise a fault that does nothing would look like a success.
 9. **Idle detection.** The same faults without any load (`rate: 0`), measured with `control_reroute`. Live requests speed up detection, so both numbers belong in the report. The limits are the timers of Section 3.12 and half a second more: three probes for an agent, one more second if it is frozen, and the hold time for a gateway or a link.
-10. Every scenario runs 5 times. The report shows median, lowest and highest, never only the best run.
+10. Every scenario runs at least 5 times in containers. The report shows median, lowest and highest of all runs that count, never only the best run.
 11. A run is invalid and repeated, at most twice, if the lab was not healthy before `t0` (with closed sessions or other switches: if one of its roles did not run), if a request failed before it, if one was sent more than 20 ms too late or too early, or if a session dropped that the scenario does not touch.
 12. **`by`, `asked_again`.** Who answered, and how many requests a gateway sent once more after an unknown outcome.
 13. **`followed`, `moved`.** For tasks with two messages: who answered the second one if the fault came between them, and the tasks that two different agents worked on, from the execution logs.
@@ -2573,6 +2574,8 @@ There is no second ABRP implementation to test against. Say so in the README. Th
 18. **`cpu`, `memory`.** What one gateway needs, from the `/proc` of the host: percent of a core from 20 s after `t0` until the load ends, and its memory at that end.
 19. **`median`, `p99`.** Request time in ms, only of requests that were answered.
 20. **Healed on the way.** With `heal_after` all is healed while the requests go on. Then `healed` is that moment, and what gateways do afterwards does not count as an effect of the fault. What agents do counts until the end.
+21. **Which runs count for the report.** Runs in containers with the code, the parameters and the limits of now, also those that missed a limit. A run is old if something in `src/`, `lab/` or `uv.lock` has changed since its commit, or if its commit was not all there was. Files that have no part in a run make none old: `src/abr/checks/`, `src/abr/cli.py`, `src/abr/lab/report.py`, `src/abr/noc/brain.py`, `lab/catalog.yaml`, and `lab/scenarios.yaml`, whose scenarios are compared one by one. Invalid runs (rule 11) do not count, and the report names them.
+22. **Which runs a report is made of.** All that count, and `REPORT.md` names the first and the last one. `abr lab report --check` and `make check-p10` take the runs between these two, so a later run for a demo does not make the report wrong.
 
 ### 7.7 Fault scenarios
 

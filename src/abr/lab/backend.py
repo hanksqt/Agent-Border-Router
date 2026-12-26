@@ -33,6 +33,7 @@ NOC, EAST, WEST, HUB = "noc.example", "east.example", "west.example", "hub.examp
 ROGUE = "rogue.example"
 LIES = ("H1", "H1b", "H2", "H2b", "H2c", "H3", "H3b")  # what gw-rogue can tell gw-noc
 MANY = 1000  # names that east and west announce in C1, each of them all
+CORRECTED = 1.0  # seconds until the directory of B2 no longer names a dead provider
 # Section 4.5: the best routes of gw-noc in a healthy lab, with their paths, nearest domain first
 ROUTES = {
     "netops.example/change.apply": [EAST],
@@ -293,9 +294,9 @@ class Backend(ABC):
         self.signal("agent-west", Signals.SIGKILL)
 
     def _correct_the_directory(self) -> None:
-        """Its operator needs a second to notice, and that is generous."""
+        """Its operator notices it soon, and that is generous."""
         self.signal("agent-east", Signals.SIGKILL)
-        time.sleep(1)
+        time.sleep(CORRECTED)
         self.admin(NOC, "POST", "/lab", providers=[WEST])
 
     def _announce_more(self) -> None:

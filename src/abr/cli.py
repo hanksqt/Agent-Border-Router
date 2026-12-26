@@ -577,6 +577,28 @@ def lab_scenario(
             raise typer.Exit(1)
 
 
+@lab.command("report")
+def lab_report(
+    check: Annotated[
+        bool, typer.Option("--check", help="Write nothing, and say which file is wrong.")
+    ] = False,
+) -> None:
+    """Write REPORT.md, its chart and the results in the README from the records in runs/."""
+    import abr
+    from abr.lab import report
+
+    with _one_line_errors():
+        span = report.period(abr.ROOT) if check else ()
+        files = report.build(report.collect(abr.RUNS, *span), abr.ROOT)
+        wrong = report.differences(files, abr.ROOT)
+        if check and wrong:
+            raise ValueError(f"{', '.join(wrong)}: not what the runs say, run make report")
+        for name in wrong:
+            (abr.ROOT / name).parent.mkdir(parents=True, exist_ok=True)
+            (abr.ROOT / name).write_text(files[name])
+            typer.echo(name)
+
+
 # Files
 
 

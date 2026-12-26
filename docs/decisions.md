@@ -96,6 +96,9 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D83 | A run may be healed while the requests go on, and `healed` is that moment | End the load first, as in every other scenario | D2 and D3 are about what happens after a gateway or a link is back. The path that comes back with it must not count as an effect of the fault |
 | D84 | B0 is F1 again, for 45 s | Compare B1 and B2 with F1 | F1 runs for 12 s. In the chart all three need the same time and the same number of requests |
 | D85 | The limits for detection without requests are the timers and half a second more | What I measured and a bit more | A limit that comes from the measurement can only say that nothing has changed |
+| D86 | The report counts every run of the code of now, also one that missed a limit | The newest five, or five good ones | Whoever may choose the runs can repeat them until the numbers look good. A run counts or it does not, and what decides is the code, the parameters and whether the lab was healthy, never the result |
+| D87 | `REPORT.md` names its first and its last run, and a check takes only the runs between them | All that are in `runs/` | `make check-all` and every demo write more runs. The report would be wrong after each of them |
+| D88 | The report writes its chart itself, as SVG text | matplotlib | One picture with three lines needs no new dependency. The same runs give the same file, so a check can compare it |
 
 ## Measured in Phase 8
 
