@@ -1,8 +1,9 @@
 """The lab agent (Phase 6, step 2), asked by the A2A SDK's own client."""
 
 import asyncio
-import json
 import time
+from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
 import pytest
@@ -19,6 +20,7 @@ from hops import AGENT, transport
 from sessions import EAST, WEST, address, until
 from stage import message, rpc
 
+from abr import jsonl
 from abr.agent.server import LabAgent
 from abr.config import AgentConfig, Tls
 from abr.dataplane.exchange import Wire
@@ -37,11 +39,18 @@ def config(certificates, tmp_path):
         port=AGENT,
         tls=Tls(certificate=own / "cert.pem", key=own / "key.pem", ca=own / "ca.pem"),
         executions=tmp_path / "executions.jsonl",
+        tasks=tmp_path / "tasks.jsonl",
     )
 
 
 @pytest.fixture
 async def agent(config):
+    async with started(config) as agent:
+        yield agent
+
+
+@asynccontextmanager
+async def started(config):
     agent = LabAgent(config)
     running = asyncio.create_task(agent.run())
     await asyncio.sleep(0)
@@ -78,9 +87,7 @@ async def answers(client, request):
 
 def executions(config):
     """What the agent worked on."""
-    if not config.executions.exists():
-        return []
-    return [json.loads(line) for line in config.executions.read_text().splitlines()]
+    return list(jsonl.read(config.executions))
 
 
 async def test_one_answer(client):
@@ -98,7 +105,7 @@ async def test_a_stream(client):
     assert events[3].status_update.status.state == TaskState.TASK_STATE_COMPLETED
 
 
-async def test_a_question_and_the_answer(client):
+async def test_a_question_and_the_answer(client, caplog):
     client = client(streaming=False)
     [answer] = await answers(client, ask("need approval", context_id="mine"))
     task = answer.task
@@ -107,6 +114,7 @@ async def test_a_question_and_the_answer(client):
     [answer] = await answers(client, ask("need approval, yes", task_id=task.id, context_id="mine"))
     assert (answer.task.id, answer.task.status.state) == (task.id, TaskState.TASK_STATE_COMPLETED)
     assert get_stream_response_text(answer) == "done by agent-east"
+    assert caplog.records == []
 
 
 async def test_a_task_takes_as_long_as_its_text_says(client):
@@ -143,14 +151,110 @@ async def test_a_task_can_be_canceled(client, config):
     assert last.status_update.status.state == TaskState.TASK_STATE_CANCELED
 
 
-async def test_what_it_wrote_down_is_still_there_after_a_restart(config, gateway):
-    await gateway.post(URL, content=rpc("SendMessage", message()))
-    again = LabAgent(config.model_copy(update={"port": AGENT + 1}))
-    running = asyncio.create_task(again.run())
-    await asyncio.sleep(0)
-    again.stop()
-    await running
+# After a crash. Whoever asks takes an empty list as "never done" (Section 3.20)
+
+
+@pytest.fixture
+async def after(certificates, config):
+    """The same agent again, on another port. What the first one still does, it cannot know."""
+    config = config.model_copy(update={"port": AGENT + 1})
+    there = transport(certificates, EAST, lambda name: (address(EAST), AGENT + 1))
+
+    @asynccontextmanager
+    async def restarted():
+        async with started(config), httpx.AsyncClient(transport=there) as client:
+            client.headers["A2A-Version"] = "1.0"
+            yield client
+
+    return restarted
+
+
+async def in_context(gateway, context):
+    """What the list says about it."""
+    response = await gateway.post(URL, content=rpc("ListTasks", {"contextId": context}))
+    return [
+        (task["status"]["state"], task["status"].get("message", {}).get("parts"))
+        for task in response.json()["result"]["tasks"]
+    ]
+
+
+async def test_what_it_did_is_still_known_after_a_restart(config, gateway, after):
+    answer = await gateway.post(URL, content=rpc("SendMessage", message(contextId="mine")))
+    done, kept = answer.json()["result"]["task"], config.tasks.read_bytes()
+    async with after() as client:
+        response = await client.post(URL, content=rpc("GetTask", {"id": done["id"]}))
+        assert response.json()["result"] == done
+        assert await in_context(client, "mine") == [("TASK_STATE_COMPLETED", None)]
     assert len(executions(config)) == 1
+    assert config.tasks.read_bytes() == kept
+
+
+INTERRUPTED = ("TASK_STATE_FAILED", [{"text": "The agent stopped before this was done"}])
+
+
+async def test_a_task_that_was_interrupted_has_failed(gateway, after):
+    with pytest.raises(httpx.ReadTimeout):
+        body = rpc("SendMessage", message("work=99", contextId="mine"))
+        await gateway.post(URL, content=body, timeout=0.2)
+    assert await in_context(gateway, "mine") == [("TASK_STATE_WORKING", None)]
+    async with after() as client:
+        assert await in_context(client, "mine") == [INTERRUPTED]
+
+
+async def test_so_has_one_that_had_not_begun(config, gateway, after):
+    """The SDK writes this state just before it marks a task as failed."""
+    status = {"state": "TASK_STATE_SUBMITTED"}
+    jsonl.write(config.tasks, [{"id": "t-1", "contextId": "mine", "status": status}])
+    async with after() as client:
+        assert await in_context(client, "mine") == [INTERRUPTED]
+
+
+async def test_a_question_is_still_open_after_a_restart(gateway, after):
+    answer = await gateway.post(URL, content=rpc("SendMessage", message("need approval")))
+    task = answer.json()["result"]["task"]
+    async with after() as client:
+        ids = {"messageId": "m-2", "taskId": task["id"], "contextId": task["contextId"]}
+        answer = await client.post(URL, content=rpc("SendMessage", message("yes", **ids)))
+        assert answer.json()["result"]["task"]["status"]["state"] == "TASK_STATE_COMPLETED"
+
+
+@pytest.mark.parametrize("text", ["work=99", "need approval"])
+async def test_a_task_is_known_before_its_work_begins(config, gateway, text):
+    """Here the work cannot begin, because it cannot be written down."""
+    unwritable(config.executions)
+    answer = await gateway.post(URL, content=rpc("SendMessage", message(text)))
+    assert "error" in answer.json()
+    first, *_, last = (line["status"]["state"] for line in jsonl.read(config.tasks))
+    assert (first, last) == ("TASK_STATE_WORKING", "TASK_STATE_FAILED")
+
+
+async def test_a_task_that_cannot_be_kept_is_not_done(config, gateway):
+    unwritable(config.tasks)
+    answer = await gateway.post(URL, content=rpc("SendMessage", message(contextId="mine")))
+    assert "error" in answer.json()
+    assert (executions(config), await in_context(gateway, "mine")) == ([], [])
+
+
+@pytest.mark.parametrize("key", ["executions", "tasks"])
+async def test_a_file_that_cannot_be_written_is_found_at_the_start(config, key):
+    with pytest.raises(OSError, match="No space left"):
+        await LabAgent(config.model_copy(update={key: Path("/dev/full")})).run()
+
+
+def unwritable(file):
+    file.unlink()
+    file.mkdir()
+
+
+async def test_a_line_that_broke_off_does_no_harm(config, gateway, after):
+    await gateway.post(URL, content=rpc("SendMessage", message(contextId="mine")))
+    with config.tasks.open("a") as file:
+        file.write('\n{"id": "x", "contextId": "mi')  # the line break always comes first
+    async with after() as client:
+        assert await in_context(client, "mine") == [("TASK_STATE_COMPLETED", None)]
+        await client.post(URL, content=rpc("SendMessage", message(contextId="next")))
+    async with after() as client:
+        assert await in_context(client, "next") == [("TASK_STATE_COMPLETED", None)]
 
 
 async def test_the_work_goes_on_when_the_connection_breaks(config, gateway):

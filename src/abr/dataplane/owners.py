@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import errno
-import json
-import os
 from collections.abc import Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+from abr import jsonl
 from abr.names import Capability
 
 
@@ -33,9 +32,8 @@ class Owners:
         self._known: dict[tuple[str, str], dict[Capability, Owner]] = {}  # the oldest come first
         self.forgetful = False  # an id had to go for lack of room, so an unknown one proves nothing
         file.parent.mkdir(parents=True, exist_ok=True)
-        if file.exists():
-            for line in file.read_bytes().splitlines():
-                self._read(line)
+        for entry in jsonl.read(file):
+            self._read(entry)
         self._write_again()
 
     def find(self, kind: str, id: str, who: str, capability: Capability) -> Owner | None:
@@ -80,10 +78,8 @@ class Owners:
         if not entries:
             self._known.pop((kind, id), None)
 
-    def _read(self, line: bytes) -> None:
-        # Nobody relied on a line that broke off: the request was not sent
-        with suppress(ValueError, KeyError, TypeError, RecursionError):
-            entry = json.loads(line)
+    def _read(self, entry: Any) -> None:
+        with suppress(ValueError, KeyError, TypeError):
             if "forgetful" in entry:
                 self.forgetful = True
                 return
@@ -94,7 +90,8 @@ class Owners:
                 self._keep(entry["kind"], entry["id"], Owner(entry["who"], entry["origin"], name))
 
     def _append(self, entries: Iterable[dict[str, object]]) -> None:
-        self._lines += _write(self._path, "ab", entries)
+        # Nobody relies on a line that broke off: the request is not sent
+        self._lines += jsonl.write(self._path, entries)
         if self._lines > self._enough:
             self._write_again()
 
@@ -104,7 +101,7 @@ class Owners:
         for (kind, id), names in self._known.items():
             entries += [_line(kind, id, entry) for entry in names.values()]
         new = self._path.with_suffix(".new")
-        self._lines = _write(new, "wb", entries)
+        self._lines = jsonl.write(new, entries, "wb")
         new.replace(self._path)
         self._enough = 2 * self._lines + self._size
 
@@ -117,14 +114,3 @@ def _line(kind: str, id: str, entry: Owner) -> dict[str, object]:
         "origin": entry.origin,
         "name": str(entry.name),
     }
-
-
-def _write(path: Path, mode: str, entries: Iterable[dict[str, object]]) -> int:
-    # The line break comes first, so that a line that broke off cannot spoil the next one.
-    # shortcut: no fsync, so a power cut can cost the last lines. Add it if hosts lose power.
-    lines = [b"\n" + json.dumps(entry).encode() for entry in entries]
-    data = b"".join(lines)
-    with open(path, mode, buffering=0, opener=lambda name, flags: os.open(name, flags, 0o600)) as f:
-        if f.write(data) != len(data):
-            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(path))
-    return len(lines)

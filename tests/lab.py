@@ -14,6 +14,7 @@ from network import LAB, OWNERS
 from sessions import EAST, HOST, HUB, NOC, NUMBER, WEST, address, context, until
 from vectors import PRIVATE
 
+from abr import jsonl
 from abr.agent.server import LabAgent
 from abr.config import AgentConfig, load
 from abr.crypto import keys
@@ -134,6 +135,7 @@ class Lab:
             "address": host(domain),
             "tls": self._tls(f"agent.{domain}"),
             "executions": self.folder / domain / "executions.jsonl",
+            "tasks": self.folder / domain / "tasks.jsonl",
         }
 
     # What runs
@@ -210,8 +212,7 @@ class Lab:
         return self._lines(domain, "executions")
 
     def _lines(self, domain, name):
-        file = self.folder / domain / f"{name}.jsonl"
-        return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
+        return list(jsonl.read(self.folder / domain / f"{name}.jsonl"))
 
 
 def write(file, tree):

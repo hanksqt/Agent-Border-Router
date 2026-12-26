@@ -38,6 +38,7 @@ gateway: gw.east.example
 address: 10.20.0.10
 tls: {certificate: DIR/cert.pem, key: DIR/key.pem, ca: DIR/ca.pem}
 executions: DIR/executions.jsonl
+tasks: DIR/tasks.jsonl
 """
 
 
@@ -357,7 +358,10 @@ def test_an_agent(read, folder):
     config = read(AgentConfig, AGENT)
     assert (config.name, config.gateway) == ("agent-east", "gw.east.example")
     assert (config.address, config.port) == (IPv4Address("10.20.0.10"), 9443)
-    assert config.executions == folder / "executions.jsonl"
+    assert (config.executions, config.tasks) == (
+        folder / "executions.jsonl",
+        folder / "tasks.jsonl",
+    )
     with pytest.raises(ValueError, match="gateways: Extra inputs"):
         read(AgentConfig, AGENT, gateways="all")
     with pytest.raises(ValueError, match="gateway: Field required"):

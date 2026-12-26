@@ -896,6 +896,8 @@ These codes lie outside the ranges reserved by JSON-RPC (-32768 to -32000) and u
 4. The list is empty. Ask again after 5 s, because an agent that was frozen may still have the request in a buffer. A second empty list means it was never done, and sending it again is safe.
 5. `TASK_OWNER_UNREACHABLE` means still unknown. Ask later, or tell a person.
 
+**What this needs from agents.** Step 4 trusts the memory of the agent. An agent that offers something that is not safe MUST know a task before it starts to work on it, and MUST still know it after a crash. Otherwise it answers with an empty list after a restart, although it may have done the work, and the client does it again. The lab agent keeps its tasks in a file. After a crash it lists those it was working on as failed, and then a person has to look.
+
 The same steps work when the client's connection to its own gateway broke. For that case the client should send `ABRP-Start-By` itself, because a frozen first gateway has not set one yet.
 
 **Long work.** A request that waits for its result ends as `OUTCOME_UNKNOWN` after 60 s of silence. For longer work the client sets `return_immediately` in A2A's `SendMessageConfiguration`, gets the task id at once and asks with `GetTask`, or it uses a stream [tested]. This also shortens the time in which an outcome can become unknown from the whole task to a few milliseconds.
@@ -948,7 +950,7 @@ gw.east.example. 60 IN SVCB 2 . alpn="http/1.1" port=8443  ipv4hint=203.0.113.6 
 | A neighbor guesses the name of a capability nobody announced to it | The export rules hold for requests too (3.19) | None known |
 | A client or domain asks for somebody else's task | Section 3.21, fail closed. Agents accept only the certificate of their own gateway | A transit knows the ids of tasks that pass through it |
 | Loops on the data plane while routes change | `ABRP-Via` | None known |
-| Request executed twice, or long after the client gave up | Retry rule, start limit, asking by context id (3.20) | A client that sends again without asking. An agent that was frozen itself can start what it had already received |
+| Request executed twice, or long after the client gave up | Retry rule, start limit, asking by context id (3.20) | A client that sends again without asking. An agent that was frozen itself can start what it had already received. An agent that forgets its tasks in a crash |
 | Transit gateway reads requests | Nothing | **Open.** Transits see plaintext, like a TLS terminating proxy. Choose who your providers are |
 | Transit gateway changes requests or invents the asking domain | Nothing | **Open.** Stretch S1 signs requests end to end (RFC 9421) |
 | Capability names as prompt injection | Names never reach the model unless they are in the local catalog (Section 4.14) | None known |
@@ -1405,7 +1407,7 @@ One YAML file, `/etc/abr/gateway.yaml`, checked with pydantic. Unknown keys are 
 | `event_log` | standard output | File for the event log |
 | `lab` | none | Switches of 4.16. Refused unless the environment variable `ABR_LAB=1` is set |
 
-Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name that may ask, all others get HTTP 403), `address`, `port` (9443), `tls` as above, and `executions`, the file for the execution log. noc-ops reads `/etc/abr/client.yaml` (gateway name and port, certificate, CA). In Containerlab the event log is `/var/log/abr/events.jsonl`.
+Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name that may ask, all others get HTTP 403), `address`, `port` (9443), `tls` as above, `executions`, the file for the execution log, and `tasks`, the file that keeps its tasks (Section 3.20). noc-ops reads `/etc/abr/client.yaml` (gateway name and port, certificate, CA). In Containerlab the event log is `/var/log/abr/events.jsonl`.
 
 ### 4.12 Command line and admin API
 
@@ -1684,7 +1686,8 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.config` | `load(file, kind)` for the kinds `GatewayConfig`, `AgentConfig` and `ClientConfig`. All problems of a file come in one error | 6 |
 | `abr.gateway` | `Gateway(file)` with `run()` and `stop()`: all parts wired together. A gateway that stops first answers the requests under way (at most 5 s), then ends its sessions | 6 |
 | `abr.admin` | The admin API of 4.12 | 6 |
-| `abr.agent.server` | `LabAgent(config)` with `run()` and `stop()`: the lab agent on the A2A SDK, writes every message id it handled to a file | 6 |
+| `abr.jsonl` | `write(file, entries)`, `read(file)`: files with one JSON value per line that a crash in the middle of a line does not harm | 6 |
+| `abr.agent.server` | `LabAgent(config)` with `run()` and `stop()`: the lab agent on the A2A SDK. Writes every message id it handled to a file, and keeps its tasks in another one | 6 |
 | `abr.noc.client` | `connect(capability)`, `send(...)`, the name mapping transport of 4.10 | 6 |
 | `abr.noc.load` | Load generator with fixed send times (Section 7.6) | 7 |
 | `abr.discovery` | `find(domain) -> Endpoints(session, data, ttl)` | 7 |

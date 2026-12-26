@@ -211,6 +211,7 @@ class AgentConfig(Section):
     port: Port = 9443
     tls: Tls
     executions: Path  # one line for every message it worked on
+    tasks: Path  # one line for every change of a task, read again at the start
 
 
 def _only_once(what: str, things: Iterable[Hashable]) -> None:

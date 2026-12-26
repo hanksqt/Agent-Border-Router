@@ -3,23 +3,32 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import re
 import socket
 import time
-from typing import TextIO
+from pathlib import Path
 
-from a2a.helpers import new_task_from_user_message, new_text_part
+from a2a.helpers import new_task_from_user_message, new_text_message, new_text_part
 from a2a.server.agent_execution import AgentExecutor, RequestContext
+from a2a.server.context import ServerCallContext
 from a2a.server.events import EventQueue
 from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
 from a2a.server.tasks import InMemoryTaskStore, TaskUpdater
-from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill
+from a2a.types import (
+    AgentCapabilities,
+    AgentCard,
+    AgentInterface,
+    AgentSkill,
+    Task,
+    TaskState,
+)
+from google.protobuf import json_format  # type: ignore[import-untyped]
 from starlette.applications import Starlette
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from abr import jsonl
 from abr.config import AgentConfig
 from abr.dataplane.listeners import Listener
 
@@ -34,11 +43,11 @@ class LabAgent:
     async def run(self) -> None:
         """Until `stop` is called."""
         config = self._config
-        with (
-            config.executions.open("a", buffering=1) as log,
-            socket.create_server((str(config.address), config.port)) as place,
-        ):
-            app = _only_for(config.gateway, _app(config, log))
+        with socket.create_server((str(config.address), config.port)) as place:
+            jsonl.write(config.executions, [])  # better now than at the first request
+            tasks = _Tasks(config.tasks)
+            await tasks.load()
+            app = _only_for(config.gateway, _app(config, tasks))
             self._listener = Listener(app, config.tls.server("http/1.1"))
             await self._listener.serve([place])
 
@@ -47,29 +56,67 @@ class LabAgent:
             self._listener.should_exit = True
 
 
+class _Tasks(InMemoryTaskStore):
+    """Keeps every task in a file too.
+
+    A client takes an empty list of tasks as "never done" (Section 3.20). So a task has to be known
+    before its work begins, and still after a crash.
+    """
+
+    # shortcut: never forgets a task, a real agent needs a store with a limit
+
+    def __init__(self, file: Path) -> None:
+        super().__init__()
+        self._file = file
+
+    async def load(self) -> None:
+        """What an earlier process has left. Nobody works on its open tasks any more."""
+        jsonl.write(self._file, [])
+        for fields in jsonl.read(self._file):
+            task = json_format.ParseDict(fields, Task())
+            if task.status.state in (TaskState.TASK_STATE_SUBMITTED, TaskState.TASK_STATE_WORKING):
+                task.status.state = TaskState.TASK_STATE_FAILED
+                why = new_text_message("The agent stopped before this was done")
+                task.status.message.CopyFrom(why)
+            await super().save(task, ServerCallContext())
+
+    def note(self, task: Task) -> None:
+        jsonl.write(self._file, [json_format.MessageToDict(task)])
+
+    async def save(self, task: Task, context: ServerCallContext) -> None:
+        self.note(task)
+        await super().save(task, context)
+
+
 class _Work(AgentExecutor):
-    def __init__(self, name: str, log: TextIO) -> None:
-        self._name = name
-        self._log = log
+    def __init__(self, config: AgentConfig, tasks: _Tasks) -> None:
+        self._name = config.name
+        self._log = config.executions
+        self._tasks = tasks
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         message, task = context.message, context.current_task
         if message is None:
             raise ValueError("there is nothing to do without a message")
-        # First of all, because this file is the only proof that nothing was done twice
+        first = task is None
+        if task is None:
+            task = new_task_from_user_message(message)
+        begun = Task()
+        begun.CopyFrom(task)
+        begun.status.state = TaskState.TASK_STATE_WORKING
+        self._tasks.note(begun)
+        # Before the work, because this file is the only proof that nothing was done twice
         line = {
             "t": round(time.time(), 4),
             "agent": self._name,
             "message": message.message_id,
             "capability": context.call_context.state["headers"].get("abrp-requested"),
         }
-        self._log.write(json.dumps(line) + "\n")
+        jsonl.write(self._log, [line])
 
-        first = task is None
-        if task is None:
-            task = new_task_from_user_message(message)
-            await event_queue.enqueue_event(task)
-        updates = TaskUpdater(event_queue, task.id, task.context_id)
+        if first:
+            await event_queue.enqueue_event(begun)
+        updates = TaskUpdater(event_queue, begun.id, begun.context_id)
         await updates.start_work()
         text = context.get_user_input()
         if first and "need approval" in text:
@@ -85,7 +132,7 @@ class _Work(AgentExecutor):
         await TaskUpdater(event_queue, context.task_id or "", context.context_id or "").cancel()
 
 
-def _app(config: AgentConfig, log: TextIO) -> Starlette:
+def _app(config: AgentConfig, tasks: _Tasks) -> Starlette:
     card = AgentCard(
         name=config.name,
         description="Waits a moment and says who did the work",
@@ -111,9 +158,8 @@ def _app(config: AgentConfig, log: TextIO) -> Starlette:
         ],
     )
     handler = DefaultRequestHandler(
-        agent_executor=_Work(config.name, log),
-        # shortcut: remembers every task until it ends, a real agent needs a store with a limit
-        task_store=InMemoryTaskStore(),
+        agent_executor=_Work(config, tasks),
+        task_store=tasks,
         agent_card=card,
     )
     return Starlette(routes=[*create_agent_card_routes(card), *create_jsonrpc_routes(handler, "/")])
