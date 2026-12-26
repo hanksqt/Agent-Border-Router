@@ -48,3 +48,4 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D35 | TLS contexts are plain `SSLContext` objects with the strict flag set by hand | `ssl.create_default_context` | The default context writes session keys to the file named in `SSLKEYLOGFILE`. Key logs are allowed only in the lab, with `ABR_LAB=1` |
 | D36 | `UnusableRoute` says whether a name was the reason (`bad_name`) | Only the text `why` | The event log keeps `bad_name` and `treat_as_withdraw` apart |
 | D37 | The dissector checks names, limits and missing attributes itself | Show the fields and judge nothing | It is the only second decoder. A test feeds both decoders the same broken messages, and they have to agree on every one |
+| D38 | The checks give TShark copies of the script and the capture in a temporary folder | Pass the paths in the repo | The AppArmor profile of Ubuntu 26.04 lets TShark read only `/tmp` and its own folder. CI showed it, WSL has no AppArmor |

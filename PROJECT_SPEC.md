@@ -2468,7 +2468,7 @@ Checked after every step: no best route contains its own domain or any domain tw
 
 ### 7.4 Wireshark dissector
 
-`wireshark/abrp.lua`, one file, works with TShark 4.2.2 and 4.6.4 [tested].
+`wireshark/abrp.lua`, one file, works with TShark 4.2.2 and 4.6.4 [tested]. AppArmor on Ubuntu 26.04 lets TShark read only files under `/tmp`, so the checks work on copies there.
 
 | Field name | Content |
 |---|---|

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -49,17 +50,21 @@ def passed(*selection: str) -> int:
 
 
 def tshark(capture: Path, *argv: str) -> str:
-    """What TShark prints for a capture, with our dissector and without the user's settings."""
-    dissector = f"lua_script:{ROOT / 'wireshark/abrp.lua'}"
-    with tempfile.TemporaryDirectory() as empty:
+    """What TShark prints for a capture, with our dissector and without the user's settings.
+
+    It works on copies in a temporary folder: AppArmor on Ubuntu 26.04 keeps it out of others.
+    """
+    with tempfile.TemporaryDirectory() as folder:
+        script = shutil.copy(ROOT / "wireshark/abrp.lua", folder)
+        packets = shutil.copy(capture, folder)
         done = subprocess.run(
-            ["tshark", "-X", dissector, "-r", str(capture), *argv],
+            ["tshark", "-X", f"lua_script:{script}", "-r", packets, *argv],
             capture_output=True,
             text=True,
-            env={**os.environ, "HOME": empty, "WIRESHARK_CONFIG_DIR": empty},
+            env={**os.environ, "HOME": folder, "WIRESHARK_CONFIG_DIR": folder},
         )
     if done.returncode != 0 or "lua" in done.stderr.lower():  # a broken script is no error to it
-        raise AssertionError(f"tshark: {done.stderr.strip()}")
+        raise AssertionError(f"tshark: {done.stderr.strip()[:500]}")
     return done.stdout
 
 

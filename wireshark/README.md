@@ -12,6 +12,8 @@ tshark -X lua_script:wireshark/abrp.lua -r capture.pcapng
 
 For Wireshark, copy `abrp.lua` into your personal Lua plugin folder (Help, About Wireshark, Folders shows where it is). After that, leave out the `-X` option above, because loading the same protocol twice is an error.
 
+On Ubuntu 26.04 TShark may say that you have no permission to read the script or the capture. That is AppArmor, which only lets it read files under `/tmp`, so copy both there first.
+
 ## Try it
 
 `tests/golden/abrp-clear.pcap` has one message of every kind, without TLS:
