@@ -402,7 +402,8 @@ def _show_answer(answer: Task | A2AMessage) -> None:
 
 
 WhichLab = Annotated[
-    Literal["local"], typer.Option("--backend", help="Processes on loopback addresses.")
+    Literal["local", "clab"],
+    typer.Option("--backend", help="Processes on loopback addresses, or containers."),
 ]
 
 
@@ -410,10 +411,12 @@ WhichLab = Annotated[
 def _the_lab(backend: str) -> Iterator[Backend]:
     from abr.lab import gen
     from abr.lab.backend import LocalBackend
+    from abr.lab.clab import ClabBackend
 
+    kind = LocalBackend if backend == "local" else ClabBackend
     with _one_line_errors():
         try:
-            yield LocalBackend(gen.FILE, gen.RUN)
+            yield kind(gen.FILE, gen.RUN)
         except LabNotReady as error:
             _fail(error, 2)
 
@@ -422,12 +425,11 @@ def _the_lab(backend: str) -> Iterator[Backend]:
 def lab_gen() -> None:
     """Make new certificates, keys, grants, zones and configuration files from lab/lab.yaml."""
     from abr.lab import gen
+    from abr.lab.clab import renew
 
-    with _the_lab("local") as lab:
-        if set(lab.states().values()) != {"stopped"}:
-            raise ValueError("the lab is running, stop it first: abr lab down")
-        gen.generate(gen.FILE, gen.RUN)
-        typer.echo(f"{len(lab.lab.domains)} domains in {gen.RUN / 'lab'} and {gen.RUN / 'local'}")
+    with _one_line_errors():
+        made = renew(gen.FILE, gen.RUN)
+        typer.echo(f"{len(made.domains)} domains in {gen.RUN / 'lab'} and {gen.RUN / 'local'}")
 
 
 @lab.command("up")

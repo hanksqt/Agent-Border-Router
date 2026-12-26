@@ -10,6 +10,7 @@ import sys
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from functools import partial
 from pathlib import Path
@@ -38,6 +39,21 @@ ROUTES = {
 }
 
 
+def processes(role: Callable[[Path, str], str | None]) -> dict[int, tuple[str, str]]:
+    """The role and the state (the letter that ps shows) of every process that has a role.
+
+    `role` gets the folder of a process in /proc and its command line.
+    """
+    found = {}
+    for process in Path("/proc").glob("[0-9]*"):
+        with suppress(OSError):  # it has just ended
+            line = os.fsdecode((process / "cmdline").read_bytes()).replace("\0", " ").rstrip()
+            if name := role(process, line):
+                state = (process / "stat").read_text().rpartition(") ")[2][0]
+                found[int(process.name)] = name, state
+    return found
+
+
 class Backend(ABC):
     """What both labs can do. A subclass knows how to reach a role, and the rest is the same.
 
@@ -58,8 +74,8 @@ class Backend(ABC):
         self.roles = ["dns", *self.agents, *self.gateways.values()]
 
     @abstractmethod
-    def states(self) -> dict[str, State]:
-        """What every role does now."""
+    def processes(self) -> dict[int, tuple[str, str]]:
+        """The role and the state (the letter that ps shows) of every process of this lab."""
 
     @abstractmethod
     def start(self, role: str) -> None: ...
@@ -84,15 +100,31 @@ class Backend(ABC):
     def last_words(self, role: str) -> str: ...
 
     @abstractmethod
+    def stop(self) -> None:
+        """No role runs afterwards."""
+
     def down(self) -> None:
-        """Nothing of this lab runs afterwards."""
+        """Nothing of this lab is left afterwards, except for its files in `run`."""
+        self.stop()
+
+    @abstractmethod
+    def deploy(self) -> None:
+        """Whatever has to be there before the first role can start. Raises LabNotReady."""
 
     def up(self) -> float:
         """Starts whatever does not run. Returns the seconds until the lab was healthy."""
         if not (self.run / "lab/lab.yaml").exists():
             gen.generate(self.file, self.run)
         gen.check(self.file, self.run)
+        self.deploy()
         return self.heal()
+
+    def states(self) -> dict[str, State]:
+        """What every role does now."""
+        found: dict[str, State] = dict.fromkeys(self.roles, "stopped")
+        for role, state in self.processes().values():
+            found[role] = "frozen" if state == "T" else "running"
+        return found
 
     def heal(self) -> float:
         """Undoes every fault, also several at once. Returns the seconds until all was healthy."""
@@ -102,24 +134,32 @@ class Backend(ABC):
                 self.signal(role, Signals.SIGCONT)
             if state == "stopped":
                 self.start(role)
-        for domain, gateway in self.gateways.items():
-            self.wait([gateway], partial(self._silent, domain))
-            self.admin(domain, "POST", "/undrain")
-            for neighbor in self.lab.roles(domain):
-                self.admin(domain, "POST", "/neighbor", domain=neighbor, action="open")
+        with ThreadPoolExecutor() as pool:
+            list(pool.map(self._open, self.gateways))
         self.wait(self.roles, self.missing)
         return time.monotonic() - began
+
+    def _open(self, domain: str) -> None:
+        """Undoes what an operator has closed."""
+        self.wait([self.gateways[domain]], partial(self._silent, domain))
+        self.admin(domain, "POST", "/undrain")
+        for neighbor in self.lab.roles(domain):
+            self.admin(domain, "POST", "/neighbor", domain=neighbor, action="open")
 
     def signal(self, role: str, number: Signals) -> None:
         """Returns when the role has obeyed. Raises LabNotReady if it does not, or does not run."""
         if self.states()[role] == "stopped":
             raise LabNotReady(f"{role} is stopped")
         self.kill(role, number)
-        wanted = {Signals.SIGSTOP: "frozen", Signals.SIGCONT: "running"}.get(number, "stopped")
+        wanted: dict[Signals, State] = {Signals.SIGSTOP: "frozen", Signals.SIGCONT: "running"}
+        self.until(role, wanted.get(number, "stopped"), f"{role} does not obey {number.name}")
+
+    def until(self, role: str, wanted: State, otherwise: str) -> None:
+        """Raises LabNotReady, and says why, if the role does not get there."""
         end = time.monotonic() + STOP
         while self.states()[role] != wanted:
             if time.monotonic() > end:
-                raise LabNotReady(f"{role} does not obey {number.name}")
+                raise LabNotReady(otherwise)
             time.sleep(0.005)
 
     def wait(self, roles: Collection[str], problems: Callable[[], list[str]]) -> None:
@@ -138,15 +178,20 @@ class Backend(ABC):
         states = self.states()
         if found := [f"{role} is {state}" for role, state in states.items() if state != "running"]:
             return found
+        questions = [(domain, "/summary") for domain in self.gateways] + [(NOC, "/routes")]
         try:
-            for domain in self.gateways:
-                for one in self.admin(domain, "GET", "/summary")["neighbors"]:
-                    if one["state"] != "established":
-                        other, state = one["domain"], one["state"]
-                        found.append(f"the session of {domain} with {other} is {state}")
-            routes = self.admin(NOC, "GET", "/routes")["routes"]
+            with ThreadPoolExecutor() as pool:
+                *summaries, answer = pool.map(
+                    lambda one: self.admin(one[0], "GET", one[1]), questions
+                )
         except OSError as error:  # it has only just been started
             return [str(error)]
+        for summary in summaries:
+            for one in summary["neighbors"]:
+                if one["state"] != "established":
+                    ends = f"the session of {summary['domain']} with {one['domain']}"
+                    found.append(f"{ends} is {one['state']}")
+        routes = answer["routes"]
         best = {one["capability"]: one["path"][::-1] for one in routes if one["best"]}
         for name in sorted(ROUTES.keys() | best.keys()):
             if name not in best:
@@ -224,32 +269,21 @@ class LocalBackend(Backend):
         return Path(self.commands[role][-1]).with_suffix(".log")
 
     def processes(self) -> dict[int, tuple[str, str]]:
-        """The role and the state (the letter that ps shows) of every process of this lab.
+        """If another command has started a role, its whole command line tells what it is.
 
-        If another command has started it, its whole command line tells what it is. A file with IDs
-        would be out of date after a crash, and by then an ID can belong to somebody else.
+        A file with IDs would be out of date after a crash, and by then an ID can belong to
+        somebody else.
         """
         mine = {child.pid: line for child, line in _children.items() if child.poll() is None}
         roles = {" ".join(self.commands[role]): role for role in self.roles}
-        found = {}
-        for process in Path("/proc").glob("[0-9]*"):
-            with suppress(OSError):  # it has just ended
-                line = os.fsdecode((process / "cmdline").read_bytes()).replace("\0", " ")
-                # That of a child is still empty in its first moment
-                if role := roles.get(mine.get(int(process.name), line.rstrip())):
-                    state = (process / "stat").read_text().rpartition(") ")[2][0]
-                    found[int(process.name)] = role, state
-        return found
+        # The command line of a child is still empty in its first moment
+        return processes(lambda process, line: roles.get(mine.get(int(process.name), line)))
 
-    def states(self) -> dict[str, State]:
-        found: dict[str, State] = dict.fromkeys(self.roles, "stopped")
-        for role, state in self.processes().values():
-            found[role] = "frozen" if state == "T" else "running"
-        return found
+    def deploy(self) -> None:
+        if not COREDNS.exists():
+            raise LabNotReady("vendor/coredns is missing, run make tools-coredns")
 
     def start(self, role: str) -> None:
-        if role == "dns" and not COREDNS.exists():
-            raise LabNotReady("vendor/coredns is missing, run make tools-coredns")
         with self._log(role).open("ab") as output:
             child = subprocess.Popen(
                 self.commands[role],
@@ -286,7 +320,7 @@ class LocalBackend(Backend):
         lines = self._log(role).read_text(errors="replace").splitlines()
         return lines[-1] if lines else "it said nothing"
 
-    def down(self) -> None:
+    def stop(self) -> None:
         for number in (Signals.SIGTERM, Signals.SIGKILL):
             for pid in self.processes():
                 with suppress(ProcessLookupError):

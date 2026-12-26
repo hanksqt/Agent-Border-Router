@@ -2,7 +2,7 @@ UV ?= uv
 
 .DEFAULT_GOAL := help
 .PHONY: help setup tools tools-coredns tools-tla tools-tck lint test test-dissector tla tla-full \
-	planted-bugs lab-gen image local-up local-down scenarios clean check-all
+	planted-bugs lab-gen image lab-up lab-down local-up local-down scenarios clean check-all
 
 help: ## show this list
 	@grep -hE '^[a-zA-Z0-9%-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 18
@@ -37,6 +37,12 @@ lab-gen: ## certificates, keys, grants, zones and configs for both labs into run
 
 image: tools-coredns ## the image of all 12 lab nodes, needs Docker
 	docker build --tag abr-node:0.1 --file lab/Dockerfile .
+
+lab-up: ## the lab as 12 containers with a router between them, needs Docker and make image
+	@$(UV) run abr lab up --backend clab
+
+lab-down: ## destroy it
+	@$(UV) run abr lab down --backend clab
 
 local-up: ## the lab as plain processes on loopback addresses, no Docker and no sudo
 	@$(UV) run abr lab up --backend local

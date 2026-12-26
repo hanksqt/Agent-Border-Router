@@ -70,9 +70,9 @@ src = ["src"]  # without the folder lab/, or ruff takes it for the module tests/
 select = ["E", "F", "W", "I", "UP", "B", "S"]
 
 [tool.ruff.lint.per-file-ignores]
-# The checks and tests start fixed tools by name, never anything that came from outside.
+# The checks, the lab and the tests start fixed tools by name, never anything from outside.
 "src/abr/checks/**" = ["S603", "S607"]
-"src/abr/lab/**" = ["S603"]
+"src/abr/lab/**" = ["S603", "S607"]
 "scripts/**" = ["S603"]
 "tests/**" = ["S101", "S311", "S603", "S607"]
 

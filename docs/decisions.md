@@ -43,7 +43,7 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D30 | `abr.core.reasons` exists from Phase 1 on, with all 20 codes | Build it in Phase 5 | `crypto.grant.check` already returns nine of them |
 | D31 | `KeyStore.domain_key` and `KeyStore.anchor` return the key, or the `Reason` why there is none | Return None | "We know no key for this name" and "this is not one of its keys" are two different codes, and the type checker makes every caller handle both |
 | D32 | `tests/conftest.py` exists from Phase 0 on | Phase 1 | `make test` selects by marker, and the markers come from this file |
-| D33 | Lint rules S603 and S607 are off in `abr.checks` and in the tests | Switch them off line by line | These places start fixed tools by name, never anything that came from outside |
+| D33 | Lint rules S603 and S607 are off in `abr.checks`, `abr.lab` and in the tests | Switch them off line by line | These places start fixed tools by name, never anything that came from outside |
 | D34 | Work is committed straight to `main` | A feature branch per phase | One person works on the repo, and the phase checks look at CI on `main` |
 | D35 | TLS contexts are plain `SSLContext` objects with the strict flag set by hand | `ssl.create_default_context` | The default context writes session keys to the file named in `SSLKEYLOGFILE`. Key logs are allowed only in the lab, with `ABR_LAB=1` |
 | D36 | `UnusableRoute` says whether a name was the reason (`bad_name`) | Only the text `why` | The event log keeps `bad_name` and `treat_as_withdraw` apart |
@@ -72,3 +72,5 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D59 | A scenario run heals the lab first and collects the logs afterwards | Collect, then heal, as Phase 7 had it | A frozen agent does what it had received when it goes on. In F2 the change with the unknown outcome was made 9 s after it was sent, once the lab was healed. Collected before that, a second execution would never be seen |
 | D60 | A fault scenario names the path that gw-noc has to end up with | Only limits for numbers | If a fault did nothing at all, no request would fail and F6 and F8 would pass |
 | D61 | The version is a constant in `abr`, and a test compares it with `pyproject.toml` | Ask the installed package | In the containers only the source code is there and no package, so no gateway could start |
+| D62 | What the roles in the containers do comes from the `/proc` of the host. The control group of a process names its container | `docker top` or `docker exec` for every node | The Docker client takes 80 ms and a good part of a core for each call. The runner asks again and again while a failover is measured, and would disturb it |
+| D63 | If not all 12 containers run, the lab is deployed again with `--reconfigure` | Start the ones that stopped | After a restart of WSL all containers still exist, but their links are gone (D24) |

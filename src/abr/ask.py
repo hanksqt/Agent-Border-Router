@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import socket
+import sys
 from contextlib import closing
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
@@ -38,3 +39,15 @@ def ask(file: Path, method: str, path: str, /, **body: str | None) -> dict[str, 
     if response.status >= 400:
         raise ValueError(answer["error"])
     return answer
+
+
+if __name__ == "__main__":  # how the lab asks a gateway in a container
+    file, method, path, body = sys.argv[1:]
+    said: dict[str, object]
+    try:
+        said = {"answer": ask(Path(file), method, path, **json.loads(body))}
+    except OSError as error:
+        said = {"failed": str(error)}
+    except ValueError as error:
+        said = {"refused": str(error)}
+    print(json.dumps(said))

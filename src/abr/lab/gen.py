@@ -241,7 +241,9 @@ def generate(file: Path, run: Path) -> LabData:
             for kind, client in clients.items():
                 _yaml(at_host / f"{kind}.yaml", _client(lab, domain, site, client))
 
-    (nodes / "inet").mkdir()  # it needs no file, but containerlab needs the folder
+    # Containerlab needs these folders even if nothing is in them
+    (nodes / "inet").mkdir()
+    (run.parent / ".secrets").mkdir(mode=0o700, exist_ok=True)
     _dns(lab, nodes / "dns", ETC, (lab.dns.address, lab.dns.port), local=False)
     _dns(lab, local / "dns", local / "dns", (lab.dns.loopback, lab.dns.loopback_port), local=True)
     # The last file. If it is there, all others are too

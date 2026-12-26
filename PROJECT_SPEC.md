@@ -1431,8 +1431,8 @@ Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name 
 | `abr reload` | Reads import and export lists, `prefer`, trust files, grants and `domain_key` again and judges every stored route again. All of it or nothing: if a file is wrong, or another key was changed, the gateway goes on with what it had and the command says why |
 | `abr decode [HEX or -]` | Prints a message field by field |
 | `abr key new`, `abr grant issue`, `abr grant show` | Key and grant files |
-| `abr lab gen` | Section 4.8. Refused while the lab runs |
-| `abr lab up`, `abr lab down` | With `--backend local` or `--backend clab`. `up` starts only what does not run, makes a lab first if there is none, and returns when the lab is healthy: every session of 4.5 is established and gw-noc has exactly the four routes |
+| `abr lab gen` | Section 4.8. Refused while one of the two labs uses these files |
+| `abr lab up`, `abr lab down` | With `--backend local` or `--backend clab`. `up` starts only what does not run, makes a lab first if there is none, deploys the containers if they do not all run, and returns when the lab is healthy: every session of 4.5 is established and gw-noc has exactly the four routes |
 | `abr lab status` | Every role, and what is wrong with sessions and routes. Exit code 2 if the lab is not healthy |
 | `abr lab fault ID`, `abr lab heal` | Section 4.15 |
 | `abr lab scenario ID...` | Runs scenarios of `lab/scenarios.yaml`, writes run records (4.13) and prints `PASS` or `FAIL` with the numbers. `--group` takes all scenarios of a group, with its limits. `--repeat N` gives N runs of each that count. Exit code 1 if a limit was missed |
@@ -1698,15 +1698,15 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.config` | `load(file, kind)` for the kinds `GatewayConfig`, `AgentConfig` and `ClientConfig`. All problems of a file come in one error | 6 |
 | `abr.gateway` | `Gateway(file)` with `run()` and `stop()`: all parts wired together. A gateway that stops first answers the requests under way (at most 5 s), then ends its sessions | 6 |
 | `abr.admin` | The admin API of 4.12 | 6 |
-| `abr.ask` | `ask(socket, method, path, **body) -> dict`: one question to that API | 7 |
+| `abr.ask` | `ask(socket, method, path, **body) -> dict`: one question to that API. As a program it does the same inside a container | 7 |
 | `abr.jsonl` | `write(file, entries)`, `read(file)`: files with one JSON value per line that a crash in the middle of a line does not harm | 6 |
 | `abr.agent.server` | `LabAgent(config)` with `run()` and `stop()`: the lab agent on the A2A SDK. Writes every message id it handled to a file, and keeps its tasks in another one | 6 |
 | `abr.noc.client` | `NocClient(http, clock, sleep)` with `connect(capability)`, `send(capability, text, context)`, `deliver(client, message)` and `ask(capability, context)`, `error_name(error)`, and `to_gateway(file)`, the name mapping transport of 4.10 | 6 |
 | `abr.noc.load` | `load(noc, capability, Plan(rate, seconds, work, pause), write)` with fixed send times (Section 7.6) | 7 |
 | `abr.discovery` | `Discovery(neighbors, dns, source, events)` with `find(domain) -> Endpoints(session, data, ttl)` before every dial, `data(domain)` for requests, and `watch(domain)`, which asks again when an answer gets old | 7 |
 | `abr.lab.gen` | Reads `lab/lab.yaml`, writes everything under `run/` | 7 |
-| `abr.lab.backend` | `Backend(file, run)`, what both labs can do: `up() -> seconds`, `down()`, `start(role)`, `signal(role, number)`, `states()`, `missing() -> what is wrong`, `fault(id) -> t0`, `heal() -> seconds`, `admin(domain, method, path, **body)`, `noc(*argv) -> command line`, `collect(folder, start)`. A role has the name of its node. `LocalBackend` | 7 |
-| `abr.lab.clab` | `ClabBackend` | 8 |
+| `abr.lab.backend` | `Backend(file, run)`, what both labs can do: `up() -> seconds`, `down()`, `stop()` (all roles, not the containers), `start(role)`, `signal(role, number)`, `states()`, `missing() -> what is wrong`, `fault(id) -> t0`, `heal() -> seconds`, `admin(domain, method, path, **body)`, `noc(*argv) -> command line`, `collect(folder, start)`. A role has the name of its node. `LocalBackend` | 7 |
+| `abr.lab.clab` | `ClabBackend`, and `renew(file, run)`: new files for both labs, refused while one of them uses the old ones | 8 |
 | `abr.lab.attacks` | Section 4.16 | 9 |
 | `abr.lab.scenarios` | `measure(...)`, `problems(...)` and `verdict(record)`, which need nothing but the records of a run, the model of `scenarios.yaml`, and `Runner(backend, runs)` with `run(name, scenario, lateness, number)` | 7 |
 | `abr.lab.report` | `REPORT.md` | 10 |
@@ -2178,7 +2178,7 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
 3. **Files:** `lab/abr.clab.yml` (Section 4.6), `lab/Dockerfile`, `src/abr/lab/clab.py`, `src/abr/checks/p8.py`, `tests/lab/{test_topology,test_faults}.py`, `docs/runbook.md`.
 4. **Steps:**
    1. The image. From the base image of Section 5.3 by digest, with `iproute2`, `iputils-ping`, `procps` and `tcpdump`. Install uv 0.14.0 with pip, then the locked runtime dependencies into `/opt/venv` without the project itself. Copy CoreDNS from `vendor/`. Set `PYTHONPATH=/opt/abr/src` and `ABR_LAB=1`. Command: `sleep infinity`. The source code is mounted from the repo, so a code change needs a restart of the roles and no new image.
-   2. `ClabBackend.up`: `abr lab gen`, `containerlab deploy`, start CoreDNS, agents and gateways with `docker exec -d`, wait for the healthy state.
+   2. `ClabBackend.up`: `abr lab gen` if there is no lab yet, `containerlab deploy`, start CoreDNS, agents and gateways with `docker exec -d`, wait for the healthy state. After a restart of WSL the 12 containers still exist, but without their links, so they are deployed again. A lab of the same name from another copy of the repo is an error and stays as it is.
    3. Isolation tests, then F1 to F8 with the commands of Section 4.15.
    4. N1 to N3 with `tc netem` on inet.
    5. `make capture`: tcpdump on one interface of inet, key logs of all gateways, one pcapng with keys inside.

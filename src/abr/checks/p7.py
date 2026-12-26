@@ -15,6 +15,7 @@ from abr.checks.report import Check
 from abr.config import load
 from abr.lab import gen
 from abr.lab.backend import NOC, READY, LocalBackend
+from abr.lab.clab import renew
 from abr.lab.scenarios import FILE, Runner, Scenarios, verdict
 
 FILES = {"run.json", "requests.jsonl", "events.jsonl", "executions.jsonl"}
@@ -31,7 +32,7 @@ def lab() -> LocalBackend:
     try:
         gen.check(gen.FILE, gen.RUN)
     except ValueError:
-        gen.generate(gen.FILE, gen.RUN)
+        renew(gen.FILE, gen.RUN)
     lab = LocalBackend(gen.FILE, gen.RUN)
     atexit.register(lab.down)
     return lab

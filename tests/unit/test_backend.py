@@ -27,7 +27,7 @@ class Canned(LocalBackend):
             state = {True: "idle", False: "established"}
             others = self.lab.roles(domain)
             ends = [{"domain": one, "state": state[(domain, one) in self.idle]} for one in others]
-            return {"neighbors": ends}
+            return {"domain": domain, "neighbors": ends}
         routes = [{"capability": name, "path": p, "best": True} for name, p in self.best.items()]
         return {"routes": [*routes, {"capability": APPLY, "path": [EAST, HUB], "best": False}]}
 
@@ -70,4 +70,4 @@ def test_without_coredns(tmp_path, monkeypatch):
     monkeypatch.setattr(backend, "COREDNS", tmp_path / "coredns")
     gen.generate(gen.FILE, tmp_path)
     with pytest.raises(LabNotReady, match="vendor/coredns is missing, run make tools-coredns"):
-        LocalBackend(gen.FILE, tmp_path).start("dns")
+        LocalBackend(gen.FILE, tmp_path).up()
