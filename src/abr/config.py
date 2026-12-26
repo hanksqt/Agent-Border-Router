@@ -214,6 +214,13 @@ class AgentConfig(Section):
     tasks: Path  # one line for every change of a task, read again at the start
 
 
+class ClientConfig(Section):
+    gateway: Name  # in its certificate
+    port: Port = 8443
+    address: IPv4Address | None = None  # instead of what the system finds for its name
+    tls: Tls
+
+
 def _only_once(what: str, things: Iterable[Hashable]) -> None:
     seen: set[Hashable] = set()
     for thing in things:

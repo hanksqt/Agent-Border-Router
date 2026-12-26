@@ -1407,7 +1407,7 @@ One YAML file, `/etc/abr/gateway.yaml`, checked with pydantic. Unknown keys are 
 | `event_log` | standard output | File for the event log |
 | `lab` | none | Switches of 4.16. Refused unless the environment variable `ABR_LAB=1` is set |
 
-Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name that may ask, all others get HTTP 403), `address`, `port` (9443), `tls` as above, `executions`, the file for the execution log, and `tasks`, the file that keeps its tasks (Section 3.20). noc-ops reads `/etc/abr/client.yaml` (gateway name and port, certificate, CA). In Containerlab the event log is `/var/log/abr/events.jsonl`.
+Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name that may ask, all others get HTTP 403), `address`, `port` (9443), `tls` as above, `executions`, the file for the execution log, and `tasks`, the file that keeps its tasks (Section 3.20). Clients read `/etc/abr/client.yaml`: `gateway` (its name), `port` (8443), `tls`, and `address`, which replaces the lookup of the name. In Containerlab the event log is `/var/log/abr/events.jsonl`.
 
 ### 4.12 Command line and admin API
 
@@ -1427,8 +1427,8 @@ Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name 
 | `abr lab gen`, `abr lab up`, `abr lab down`, `abr lab status` | With `--backend local` or `--backend clab` |
 | `abr lab scenario ID...` | Runs scenarios and writes run records |
 | `abr attack KIND` | Section 4.16, only with `ABR_LAB=1` |
-| `abr noc send CAPABILITY TEXT`, `abr noc load`, `abr noc ticket TEXT` | The client side: one request, a load run, a ticket. Every request gets its own context id, which is printed |
-| `abr noc ask CAPABILITY CONTEXT` | What happened to a request with an unknown outcome (the steps in 3.20) |
+| `abr noc send CAPABILITY TEXT`, `abr noc load`, `abr noc ticket TEXT` | The client side: one request, a load run, a ticket. Every request gets its own context id, which is printed first. Exit code 1 means that it was not done, and 3 that nobody can say |
+| `abr noc ask CAPABILITY CONTEXT` | What happened to a request with an unknown outcome (the steps in 3.20). Exit code 3 means that nobody can say yet |
 
 Expected look of the most used output:
 
@@ -1688,7 +1688,7 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.admin` | The admin API of 4.12 | 6 |
 | `abr.jsonl` | `write(file, entries)`, `read(file)`: files with one JSON value per line that a crash in the middle of a line does not harm | 6 |
 | `abr.agent.server` | `LabAgent(config)` with `run()` and `stop()`: the lab agent on the A2A SDK. Writes every message id it handled to a file, and keeps its tasks in another one | 6 |
-| `abr.noc.client` | `connect(capability)`, `send(...)`, the name mapping transport of 4.10 | 6 |
+| `abr.noc.client` | `NocClient(http, clock, sleep)` with `connect(capability)`, `send(capability, text, context)` and `ask(capability, context)`, and `to_gateway(file)`, the name mapping transport of 4.10 | 6 |
 | `abr.noc.load` | Load generator with fixed send times (Section 7.6) | 7 |
 | `abr.discovery` | `find(domain) -> Endpoints(session, data, ttl)` | 7 |
 | `abr.lab.gen` | Reads `lab/lab.yaml`, writes everything under `run/` | 7 |

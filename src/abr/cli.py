@@ -7,12 +7,12 @@ import base64
 import signal
 import sys
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Awaitable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from itertools import groupby
 from pathlib import Path
-from typing import Annotated, Any, Protocol
+from typing import TYPE_CHECKING, Annotated, Any, NoReturn, Protocol
 
 import typer
 
@@ -21,6 +21,11 @@ from abr.crypto import keys
 from abr.names import Capability
 from abr.wire import codec
 from abr.wire.messages import Direction, Message, Notification, Open, Role, Route, Update
+
+if TYPE_CHECKING:  # they are slow to import, so only the commands that need them do it
+    from a2a.types import Message as A2AMessage
+    from a2a.types import Task
+    from httpx import AsyncClient
 
 app = typer.Typer(
     help="A border router for AI agents.",
@@ -32,8 +37,10 @@ key = typer.Typer(help="Ed25519 signing keys.", no_args_is_help=True)
 grant = typer.Typer(help="Grants: who may announce which capability.", no_args_is_help=True)
 show = typer.Typer(help="What a running gateway knows.", no_args_is_help=True)
 neighbor = typer.Typer(help="Sessions of a running gateway.", no_args_is_help=True)
+noc = typer.Typer(help="The client side: ask others for a capability.", no_args_is_help=True)
 app.add_typer(show, name="show")
 app.add_typer(neighbor, name="neighbor")
+app.add_typer(noc, name="noc")
 app.add_typer(key, name="key")
 app.add_typer(grant, name="grant")
 
@@ -47,8 +54,17 @@ def _one_line_errors(kinds: tuple[type[Exception], ...] = OPERATORS_MISTAKES) ->
     try:
         yield
     except kinds as error:
-        typer.echo(f"error: {error}", err=True)
-        raise typer.Exit(1) from None
+        _fail(error)
+
+
+def _fail(error: object, code: int = 1) -> NoReturn:
+    typer.echo(_clean(f"error: {error}"), err=True)
+    raise typer.Exit(code) from None
+
+
+def _clean(text: str) -> str:
+    """Others wrote some of what we print, and a terminal obeys control characters."""
+    return "".join(c if c.isprintable() or c == "\n" else "\N{REPLACEMENT CHARACTER}" for c in text)
 
 
 class Service(Protocol):
@@ -280,6 +296,89 @@ def _table(header: list[str], rows: list[list[Any]]) -> None:
         typer.echo("  ".join(cells).rstrip())
 
 
+# The client side
+
+CLIENT_FILE = Path("/etc/abr/client.yaml")
+ClientFile = Annotated[Path, typer.Option("--config", help="The YAML file of the client.")]
+ItsName = Annotated[str, typer.Argument(help="The full name of the capability.")]
+UNKNOWN = 3  # the exit code when nobody can say whether it was done
+
+
+@noc.command("send")
+def noc_send(
+    capability: ItsName,
+    text: Annotated[str, typer.Argument(help="What the agent shall do.")],
+    config: ClientFile = CLIENT_FILE,
+) -> None:
+    """Send one request and print the answer. Its context id comes first, for `abr noc ask`.
+
+    Exit code 1 means that it was not done, and 3 that nobody can say.
+    """
+    from a2a.utils.errors import A2AError
+
+    from abr.noc.client import NocClient, OutcomeUnknown, new_context, to_gateway
+
+    with _one_line_errors((*OPERATORS_MISTAKES, A2AError)):
+        name, http, context = Capability.parse(capability), to_gateway(config), new_context()
+        _show([("context", context)])
+        try:
+            answer = _closing(http, NocClient(http).send(name, text, context))
+        except OutcomeUnknown as error:
+            _fail(f"{error}\nask with: abr noc ask {name} {context}", UNKNOWN)
+        _show_answer(answer.task if answer.HasField("task") else answer.message)
+
+
+@noc.command("ask")
+def noc_ask(
+    capability: ItsName,
+    context: Annotated[str, typer.Argument(help="The context id of the request.")],
+    config: ClientFile = CLIENT_FILE,
+) -> None:
+    """Find out what became of a request (Section 3.20). Exit code 3 if nobody can say yet."""
+    from a2a.utils.errors import A2AError
+
+    from abr.noc.client import NocClient, settled_in, to_gateway
+
+    with _one_line_errors():
+        name, http = Capability.parse(capability), to_gateway(config)
+        if wait := settled_in(context, time.time()):
+            typer.echo(f"waiting {wait:.0f} s, until no gateway can start it any more", err=True)
+        try:
+            tasks = _closing(http, NocClient(http).ask(name, context))
+        except A2AError as error:
+            _fail(f"{error}\nstill unknown, ask again later", UNKNOWN)
+        for task in tasks:
+            _show_answer(task)
+        if not tasks:
+            typer.echo("never done, sending it again is safe")
+
+
+def _closing[T](http: AsyncClient, question: Awaitable[T]) -> T:
+    async def main() -> T:
+        async with http:
+            return await question
+
+    return asyncio.run(main())
+
+
+def _show_answer(answer: Task | A2AMessage) -> None:
+    """An agent answers with a task, or in simple cases only with a message."""
+    from a2a.helpers import get_artifact_text, get_message_text
+    from a2a.types import Task, TaskState
+
+    if not isinstance(answer, Task):
+        _show([("answer", get_message_text(answer))])
+        return
+    said = [*map(get_artifact_text, answer.artifacts), get_message_text(answer.status.message)]
+    state = TaskState.Name(answer.status.state).removeprefix("TASK_STATE_")
+    _show(
+        [
+            ("state", state.lower().replace("_", " ")),
+            ("answer", "\n".join(filter(None, said))),
+        ]
+    )
+
+
 # Files
 
 
@@ -357,7 +456,7 @@ def decode(
 
 def _show(rows: Iterable[tuple[str, object]], indent: int = 0) -> None:
     for name, value in rows:
-        typer.echo(f"{'':{indent}}{name + ':':<14}{value}")
+        typer.echo(_clean(f"{'':{indent}}{name + ':':<14}{value}"))
 
 
 def _show_message(message: Message, length: int) -> None:

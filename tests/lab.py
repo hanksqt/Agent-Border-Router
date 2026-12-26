@@ -53,6 +53,7 @@ class Lab:
             keys.save_private(folder / domain / "domain.key", PRIVATE[domain])
             write(self.file(domain), self._gateway(domain))
             write(self.file(domain, "agent"), self._agent(domain))
+            write(self.file(domain, "client"), self._client(domain))
 
     def file(self, domain, kind="gateway"):
         return self.folder / domain / f"{kind}.yaml"
@@ -137,6 +138,10 @@ class Lab:
             "executions": self.folder / domain / "executions.jsonl",
             "tasks": self.folder / domain / "tasks.jsonl",
         }
+
+    def _client(self, domain):
+        own = {"gateway": f"gw.{domain}", "address": lan(domain)}
+        return own | {"tls": self._tls(f"noc-ops.{NOC}")}
 
     # What runs
 
