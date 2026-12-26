@@ -110,3 +110,25 @@ The lab in containers on my laptop (8 CPUs, 11.7 GiB, WSL2), one run of each sce
 - N3 is different every time. Three runs lost 0, 2 and 1 sessions, and 0, 15 and 0 of 252 requests.
 - `make lab-up` takes 5 s from nothing. The lab is healthy 2.2 to 2.5 s after the first process starts.
 - Memory during a load, in MiB: gw-east 74, gw-noc 73, gw-hub 71, agent-west 66, gw-west 63, agent-east 62, agent-hub 58, agent-rogue 56, gw-rogue 53, noc-ops 52, dns 10, inet 1. Together 0.6 GiB.
+
+## Measured in Phase 9
+
+The lab in containers, one run of each scenario at commit `2975269`, 100 requests in 2 seconds. No request failed in H0 to H3b, H5 and H6, so the client never saw an error. The numbers are answers from agent-rogue, or for H2b, H3 and H3b requests that gw-rogue has seen. A dash means that I did not run it.
+
+| ID | Nothing checked | Grants only | Grants and paths | And the leak check | gw-noc says |
+|---|---|---|---|---|---|
+| H0 | 0 | 0 | 0 | 0 | |
+| H1 | 100 | 0 | 0 | 0 | `grant_unknown_key` |
+| H1b | 100 | 0 | - | 0 | `origin_mismatch` |
+| H2 | 100 | 100 | 0 | 0 | `bad_hop_signature` |
+| H2c | - | 100 | - | 0 | `unknown_key` |
+| H2b | - | 100 | - | 0 | `bad_hop_signature` |
+| H3 | 100 | 100 | 100 | 0 | `route_leak` |
+| H3b | - | - | 100 | 0 | `direction_mismatch` |
+
+- H4: gw-hub kept the withdrawal to itself, and the dead route disappeared after 56.7 s. That was 60 s after west had sent it for the last time. 96 of 100 requests failed, 95 of them with `NO_ROUTE` from gw-west, because agent-west is the only one that does this work.
+- H5: gw-hub believed gw-rogue, and still 0 requests went there. When hub looks for the longest name itself, as an IP router does, it is 100 of 100, although gw-noc has refused the route.
+- H6: 0 without a single signature check, because the import list for rogue only allows `rogue.example/`.
+- H7: `abr noc load` got no card and sent nothing.
+- I took one defense out of the code at a time: the leak check, the comparison of directions, hop signatures, grants, card digest, exact names, import lists, the lifetime and the check of `ABR_LAB`. Each time the check of Phase 9 that is there for it failed.
+- I recorded H1 and H3 and read them with TShark 4.6.4, not in the Wireshark window. In H1 the grant and the hop have the same key ID. In H3 the hops were sent up, down and lateral.
