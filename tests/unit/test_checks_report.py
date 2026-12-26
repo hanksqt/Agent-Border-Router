@@ -1,8 +1,12 @@
 """The output format and the exit codes that every phase check relies on (Section 6, rule 3)."""
 
+import subprocess
+import sys
+
 import pytest
 
 from abr import LabNotReady
+from abr.checks import __main__ as command
 from abr.checks.report import run_checks
 
 
@@ -57,3 +61,21 @@ def test_no_checks_is_not_a_pass(capsys):
 def test_a_check_always_prints_exactly_one_line(detail, capsys):
     _, out = run([("a", lambda: (True, detail))], capsys)
     assert len(out) == 2
+
+
+@pytest.mark.parametrize(
+    ("codes", "worst"),
+    [((0, 0, 0), 0), ((0, 1, 0), 1), ((1, 2, 0), 2), ((0, -9, 0), 9)],  # -9: it was killed
+)
+def test_all_gives_every_phase_a_process_of_its_own(monkeypatch, codes, worst):
+    """So a lab that one phase has started is gone before the next one looks."""
+    started, left = [], list(codes)
+
+    def run(argv):
+        started.append(argv)
+        return subprocess.CompletedProcess(argv, left.pop(0))
+
+    monkeypatch.setattr(command, "phases", lambda: ["p1", "p2", "p10"])
+    monkeypatch.setattr(subprocess, "run", run)
+    assert command.main(["all"]) == worst
+    assert started == [[sys.executable, "-m", "abr.checks", name] for name in ("p1", "p2", "p10")]
