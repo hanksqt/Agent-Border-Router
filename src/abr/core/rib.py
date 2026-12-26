@@ -6,15 +6,21 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Protocol
 
-from abr.core.checks import Context, CoreConfig, judge
+from abr.core.checks import Context, CoreConfig, allows, judge
 from abr.core.reasons import Reason
 from abr.crypto.keys import KeyStore
+from abr.crypto.path import extend
 from abr.names import Capability
 from abr.wire.codec import UnusableRoute
-from abr.wire.messages import SAFE, Origin, Role, Route, Update
+from abr.wire.messages import MAX_HOPS, SAFE, Direction, Origin, Role, Route, Update
 
 # By what we are to the neighbor. Our own agents come before all of them
 PREFERENCE = {Role.PROVIDER: 300, Role.PEER: 200, Role.CUSTOMER: 100}
+LEAVES = {
+    Role.PROVIDER: Direction.DOWN,
+    Role.PEER: Direction.LATERAL,
+    Role.CUSTOMER: Direction.UP,
+}
 
 
 class Clock(Protocol):
@@ -44,6 +50,16 @@ class Best:
         return [hop.domain for hop in self.route.path]
 
 
+class _Session:
+    """Two of the three tables for one neighbor. They live as long as the session."""
+
+    def __init__(self, names: Iterable[Capability]) -> None:
+        self.heard: dict[Capability, Heard] = {}
+        self.told: dict[Capability, Route] = {}  # without our own hop
+        self.todo = dict.fromkeys(names)  # names that need another look, in order
+        self.first_table = True  # until End-of-RIB is sent
+
+
 class RoutingCore:
     def __init__(self, config: CoreConfig, keys: KeyStore, clock: Clock, events: Events) -> None:
         self.on_change: Callable[[str], None] = lambda domain: None
@@ -52,19 +68,20 @@ class RoutingCore:
         self._clock = clock
         self._events = events
         self._local: dict[Capability, Route] = {}  # our own agents, the path is still empty
-        self._heard: dict[str, dict[Capability, Heard]] = {}  # for every neighbor with a session
-        self._best: dict[Capability, Best] = {}
+        self._sessions: dict[str, _Session] = {}
+        self._best: dict[Capability, Best] = {}  # the third table
 
     # From the session manager
 
     def neighbor_up(self, domain: str) -> None:
-        self._heard[domain] = {}
+        self._sessions[domain] = _Session(sorted(self._best, key=str))
+        self.on_change(domain)
 
     def neighbor_down(self, domain: str) -> None:
-        self._decide(self._heard.pop(domain))
+        self._decide(self._sessions.pop(domain).heard)
 
     def received(self, domain: str, update: Update) -> None:
-        heard = self._heard[domain]
+        heard = self._sessions[domain].heard
         for name in update.withdrawn:
             heard.pop(name, None)
         if route := update.route:
@@ -78,6 +95,41 @@ class RoutingCore:
         self._events.write(ev, neighbor=domain, capability=error.capability, why=error.why)
         announced = (error.capability,) if error.capability else ()
         self.received(domain, Update(withdrawn=(*error.withdrawn, *announced)))
+
+    def next_update(self, domain: str) -> Update | None:
+        """What this neighbor should hear now (Section 3.17). Call it until it returns None."""
+        session = self._sessions.get(domain)
+        if not session:
+            return None
+        while session.todo:
+            name = next(iter(session.todo))
+            del session.todo[name]
+            route = self._export(domain, name)
+            if route == session.told.get(name):
+                continue
+            if not route:
+                del session.told[name]
+                return Update(withdrawn=(name,))
+            session.told[name] = route
+            config = self._config
+            direction = LEAVES[config.neighbors[domain].role]
+            return Update(route=extend(config.private, route, config.domain, direction, domain))
+        if session.first_table:
+            session.first_table = False
+            return Update()  # End-of-RIB
+        return None
+
+    def _export(self, domain: str, name: Capability) -> Route | None:
+        """The route this neighbor may know now (Section 3.15), without our own hop."""
+        best, neighbors = self._best.get(name), self._config.neighbors
+        if not best or domain in best.path or len(best.path) == MAX_HOPS:
+            return None
+        if not allows(neighbors[domain].exports, name):
+            return None
+        ours = best.via == self._config.domain
+        if ours or Role.PROVIDER in (neighbors[best.via].role, neighbors[domain].role):
+            return best.route
+        return None  # what a peer or a provider told us is only for customers
 
     # From the agent monitor
 
@@ -129,8 +181,8 @@ class RoutingCore:
             return Best(me, self._local[name])
         usable = [
             Best(domain, heard.route)
-            for domain, routes in self._heard.items()
-            if (heard := routes.get(name))
+            for domain, session in self._sessions.items()
+            if (heard := session.heard.get(name))
             and not heard.refused
             and origin in (None, heard.route.path[0].domain)
         ]
@@ -141,12 +193,18 @@ class RoutingCore:
         return -PREFERENCE[policy.role] - policy.prefer, len(best.route.path), best.via
 
     def _decide(self, names: Iterable[Capability]) -> None:
-        """Choose again for each of these names."""
+        """Choose again for each of these names, and let the neighbors know that we did."""
+        changed = []
         for name in dict.fromkeys(names):
             old, new = self._best.pop(name, None), self._choose(name)
             if new:
                 self._best[name] = new
+            if new != old:
+                changed.append(name)
             before, after = old and (old.via, old.path), new and (new.via, new.path)
             if before != after:  # a refresh is no change
                 via, path = after or (None, [])
                 self._events.write("best_changed", capability=name, via=via, path=path)
+        for domain in sorted(self._sessions) if changed else ():
+            self._sessions[domain].todo.update(dict.fromkeys(changed))
+            self.on_change(domain)

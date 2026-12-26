@@ -2919,7 +2919,7 @@ Thumbs.db
 | V2 | Failover times on your laptop inside WSL2 | Phases 7, 8 | Report what you measure. If sessions flap without a fault, raise the hold time to 6 s and say so |
 | V3 | Does Claude Haiku 5.5 support structured outputs? | Phase 11, optional | Forced tool, which is the plan anyway |
 | V4 | How many tickets does Haiku get right? | Phase 11 | Whatever the result is, report it. The stand-in's 13 is the lower bar |
-| V5 | Do the quick TLC runs fit into a CI job? | Phase 4 | 8 configurations took about 35 s on 2 CPUs. If not, run them weekly only |
+| V5 | Do the quick TLC runs fit into a CI job? | Phase 4 | Yes [tested]: the whole job takes 52 s, with Java and the tools |
 | V6 | Is the name ABRP still free when you publish? | Phase 13 | I found no agent protocol with this name on December 25, 2026. I dropped ACRP because "Agentic Commerce Resolution Protocol" uses it. The letters also stand for A Better Routeplanner, an app for electric cars, and network people may think of OSPF's area border router (ABR). So write the full name in titles and posts |
 | V7 | Do the DNS-AID parameter numbers stay as they are? | Phase 12 | They are configurable |
 | V8 | Is the `python:3.14.11-slim-trixie` digest still on Docker Hub? | Phase 8 | It is on your machine from AI-Fabric-Bench. Otherwise pull the tag and record the new digest |
