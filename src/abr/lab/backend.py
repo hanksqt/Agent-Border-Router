@@ -32,6 +32,7 @@ STOP = 5.0
 NOC, EAST, WEST, HUB = "noc.example", "east.example", "west.example", "hub.example"
 ROGUE = "rogue.example"
 LIES = ("H1", "H1b", "H2", "H2b", "H2c", "H3", "H3b")  # what gw-rogue can tell gw-noc
+MANY = 1000  # names that east and west announce in C1, each of them all
 # Section 4.5: the best routes of gw-noc in a healthy lab, with their paths, nearest domain first
 ROUTES = {
     "netops.example/change.apply": [EAST],
@@ -91,8 +92,16 @@ class Backend(ABC):
         """Asks the gateway of a domain, as the abr command does."""
 
     @abstractmethod
+    def client(self, domain: str, node: str, file: str, *argv: str) -> list[str]:
+        """The command line of `abr noc ...` on this node, with one of its files."""
+
     def noc(self, *argv: str) -> list[str]:
-        """The command line of `abr noc ...` on the host of the network operator."""
+        """Where the network operator types it."""
+        return self.client(NOC, self.lab.domains[NOC].host, "client.yaml", *argv)
+
+    def straight(self, *argv: str) -> list[str]:
+        """From gw-east to its own agent. Nobody else can reach that one directly (C2)."""
+        return self.client(EAST, self.gateways[EAST], "straight.yaml", *argv, "--straight")
 
     @abstractmethod
     def read(self, role: str, name: str) -> Iterable[dict[str, Any]]:
@@ -176,10 +185,25 @@ class Backend(ABC):
                 raise LabNotReady(f"after {READY:.0f} s: {', '.join(found)}")
             time.sleep(0.05)
 
+    def usage(self, role: str) -> tuple[float, int]:
+        """The CPU seconds of a role since its start, and the octets of memory it has now."""
+        [pid] = [pid for pid, (name, _) in self.processes().items() if name == role]
+        # proc(5): state is field 3, utime and stime are 14 and 15, rss is 24
+        fields = Path(f"/proc/{pid}/stat").read_text().rpartition(") ")[2].split()
+        ticks, pages = int(fields[11]) + int(fields[12]), int(fields[21])
+        return ticks / os.sysconf("SC_CLK_TCK"), pages * os.sysconf("SC_PAGE_SIZE")
+
+    def versions(self) -> dict[str, str]:
+        """What this lab needs beyond Python, for the record of a run."""
+        return {}
+
+    def stopped(self) -> list[str]:
+        """Every role that does not run."""
+        return [f"{role} is {state}" for role, state in self.states().items() if state != "running"]
+
     def missing(self) -> list[str]:
         """What is not as in Section 4.5. Nothing means healthy."""
-        states = self.states()
-        if found := [f"{role} is {state}" for role, state in states.items() if state != "running"]:
+        if found := self.stopped():
             return found
         questions = [(domain, "/summary") for domain in self.gateways] + [(NOC, "/routes")]
         try:
@@ -232,6 +256,9 @@ class Backend(ABC):
             **{kind: partial(self._lie, kind) for kind in LIES},
             "H4": self._hide_a_withdrawal,
             "H7": partial(self._attack, HUB, "H7"),
+            "B2": self._correct_the_directory,
+            "C1": self._announce_more,
+            "none": lambda: None,
         }
 
     def fault(self, name: str) -> float:
@@ -264,6 +291,16 @@ class Backend(ABC):
     def _hide_a_withdrawal(self) -> None:
         self._attack(HUB, "H4")
         self.signal("agent-west", Signals.SIGKILL)
+
+    def _correct_the_directory(self) -> None:
+        """Its operator needs a second to notice, and that is generous."""
+        self.signal("agent-east", Signals.SIGKILL)
+        time.sleep(1)
+        self.admin(NOC, "POST", "/lab", providers=[WEST])
+
+    def _announce_more(self) -> None:
+        with ThreadPoolExecutor() as pool:  # both at the same moment
+            list(pool.map(lambda one: self.admin(one, "POST", "/lab", extra=MANY), (EAST, WEST)))
 
     def collect(self, folder: Path, start: float) -> None:
         """All events and all executions since then, each in one file and in their order."""
@@ -341,9 +378,9 @@ class LocalBackend(Backend):
     def admin(self, domain: str, method: str, path: str, /, **body: object) -> dict[str, Any]:
         return ask(self._file(self.gateways[domain], "admin.sock"), method, path, **body)
 
-    def noc(self, *argv: str) -> list[str]:
-        file = self._file(self.gateways[NOC], "client.yaml")
-        return [*ABR, "noc", *argv, "--config", str(file)]
+    def client(self, domain: str, node: str, file: str, *argv: str) -> list[str]:
+        there = self._file(self.gateways[domain], file)  # a domain has one folder here
+        return [*ABR, "noc", *argv, "--config", str(there)]
 
     def read(self, role: str, name: str) -> Iterable[dict[str, Any]]:
         return jsonl.read(self._file(role, f"{name}.jsonl"))

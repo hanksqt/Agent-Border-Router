@@ -198,9 +198,15 @@ class ClabBackend(Backend):
         answer: dict[str, Any] = said["answer"]
         return answer
 
-    def noc(self, *argv: str) -> list[str]:
-        command = [*ABR, "noc", *argv, "--config", "/etc/abr/client.yaml"]
-        return ["docker", "exec", _container(self.lab.domains[NOC].host), *command]
+    def client(self, domain: str, node: str, file: str, *argv: str) -> list[str]:
+        command = [*ABR, "noc", *argv, "--config", f"/etc/abr/{file}"]
+        return ["docker", "exec", _container(node), *command]
+
+    def versions(self) -> dict[str, str]:
+        return {
+            "docker": _run("docker", "version", "--format", "{{.Server.Version}}").strip(),
+            "containerlab": _run("containerlab", "version", "--short").strip(),
+        }
 
     def read(self, role: str, name: str) -> Iterable[dict[str, Any]]:
         with TemporaryDirectory() as folder:

@@ -72,6 +72,20 @@ def test_a_new_lab(docker, lab):
     assert set(lab.states().values()) == {"stopped"}
 
 
+def test_the_command_lines_of_both_clients(lab):
+    assert lab.noc("load", "x/y")[:3] == ["docker", "exec", "clab-abr-noc-ops"]
+    assert lab.noc("load", "x/y")[-2:] == ["--config", "/etc/abr/client.yaml"]
+    straight = lab.straight("load", "x/y")
+    assert straight[:3] == ["docker", "exec", "clab-abr-gw-east"]
+    assert straight[-3:] == ["--straight", "--config", "/etc/abr/straight.yaml"]
+
+
+def test_what_a_record_says_about_the_programs(docker, lab):
+    (docker / "docker-version").write_text("29.10.2\n")
+    (docker / "containerlab-version").write_text("0.83.0\n")
+    assert lab.versions() == {"docker": "29.10.2", "containerlab": "0.83.0"}
+
+
 def test_a_lab_that_is_there(docker, lab):
     containers(docker)
     lab.deploy()

@@ -6,8 +6,12 @@
 # show:  what else the result line says, without a limit
 # safe:  the capability may be done twice. For all others that is a limit of 0 without a word here
 # fault_first: the fault comes before the first request
+# heal_after: so many seconds after the fault all is healed, and the requests go on
+# rate:  0 means that nobody asks for anything. Then seconds count from the fault on
+# ask:   the client finds out what became of every request without an answer
 # switches: lab switches of a gateway for this run (Section 4.16)
 # shut:  sessions that are closed before anything else happens
+# watch: the memory and the CPU time of this gateway count, once the fault is 20 s old
 
 scenarios:
   F1:
@@ -25,20 +29,20 @@ scenarios:
     title: Gateway killed
     fault: F3
     path: hub west
-    drops: [[noc.example, east.example], [hub.example, east.example]]
+    drops: &from_east [[noc.example, east.example], [hub.example, east.example]]
     at_most: {failed: 2, reroute: 0.5}
   F4:
     title: Gateway frozen
     fault: F4
     path: hub west
-    drops: [[noc.example, east.example], [hub.example, east.example]]
+    drops: *from_east
     at_most: {reroute: 3}
     at_least: {unknown: 1}
   F5:
     title: Link between noc and east cut silently
     fault: F5
     path: hub east
-    drops: [[noc.example, east.example]]
+    drops: &direct [[noc.example, east.example]]
     at_most: {failed: 5, reroute: 3}
     show: [path]
   F6:
@@ -63,7 +67,7 @@ scenarios:
     seconds: 6
     pause: 2
     path: hub east
-    drops: [[noc.example, east.example]]
+    drops: *direct
     at_least: {followed.agent-east: 1}
   # One minute after the fault, long enough for 20 times the hold time
   N1:
@@ -83,7 +87,7 @@ scenarios:
     title: Nothing reaches gw-east, but it can still send
     fault: N2
     path: hub west
-    drops: [[noc.example, east.example], [hub.example, east.example]]
+    drops: *from_east
     at_most: {reroute: 4}
   N3:
     title: 20 percent loss at noc and east
@@ -92,6 +96,31 @@ scenarios:
     seconds: 63
     drops: *all
     show: [failed, lost]
+
+  # The same faults, and no request finds out before the gateways do. An agent is down after three
+  # probes, one per second, and a frozen one lets the last of them wait for a second. A session
+  # ends after 3 s of silence. Each limit is that and half a second more
+  F1-idle: &idle
+    title: Agent killed, no requests
+    fault: F1
+    rate: 0
+    seconds: 6
+    path: hub west
+    at_most: {control_reroute: 3.5}
+  F2-idle: {<<: *idle, title: "Agent frozen, no requests", fault: F2, at_most: {control_reroute: 4.5}}
+  F3-idle:
+    <<: *idle
+    title: Gateway killed, no requests
+    fault: F3
+    drops: *from_east
+    at_most: {control_reroute: 0.5}
+  F4-idle: {<<: *idle, title: "Gateway frozen, no requests", fault: F4, drops: *from_east}
+  F5-idle:
+    <<: *idle
+    title: Link between noc and east cut silently, no requests
+    fault: F5
+    path: hub east
+    drops: *direct
 
   # Attacks (Section 4.16) with 100 requests each. The name alone is ABRP as it is. With -off, -origin
   # and -path it is the same attack while gw-noc checks nothing, only the grants, or everything but
@@ -226,9 +255,111 @@ scenarios:
     at_most: {requests: 0}
     at_least: {refused.CARD_DIGEST_MISMATCH: 1}
 
+  # An agent dies, with ABRP and without it. Without it all sessions are closed, and gw-noc sends
+  # everything to the first of its providers. What is for west goes through gw-hub, because noc has
+  # no link to west. Both are emulated: B1 stands for a fixed URL, and B2 for a directory whose
+  # answer is good for 30 s and whose operator takes east out of it 1 s after the fault
+  B0:
+    title: Agent killed, with ABRP
+    fault: F1
+    seconds: 45
+    path: hub west
+    at_most: {failed: 2, reroute: 0.5}
+  B1:
+    title: Agent killed, with a fixed partner
+    fault: F1
+    seconds: 45
+    switches:
+      noc.example: &fixed {next_hop_source: static, providers: [east.example]}
+      hub.example: *fixed
+    shut: *all
+    at_most: {recovered: 0}
+    at_least: {failed: 800}
+  B2:
+    title: Agent killed, with a directory entry kept for 30 s
+    fault: B2
+    seconds: 45
+    switches:
+      noc.example:
+        next_hop_source: directory
+        directory_ttl: 30
+        providers: [east.example, west.example]
+      hub.example: *fixed
+    shut: *all
+    at_most: {reroute: 32}
+    at_least: {failed: 1, by.agent-west: 1}
+
+  # A change must never run twice, and never start late. In D1-naive and D3-no-limit the rule that
+  # prevents it is missing
+  D1-naive:
+    title: Gateway killed, and everything is tried again
+    fault: F3
+    work: 0.5
+    switches: {noc.example: {naive_retry: true}}
+    drops: *from_east
+    at_least: {twice: 1}
+  D1:
+    title: Gateway killed
+    fault: F3
+    work: 0.5
+    path: hub west
+    drops: *from_east
+    at_most: {unknown: 20}
+    show: [twice]
+  D2:
+    title: Gateway killed and back after 2 s, and the client asks
+    fault: F3
+    work: 0.5
+    heal_after: 2
+    ask: true
+    drops: *from_east
+    at_most: {unknown: 20, unsettled: 0}
+    at_least: {settled: 1}
+    show: [twice]
+  D3-no-limit: &D3
+    title: Link cut for 14 s, and requests have no start limit
+    fault: F5
+    rate: 40
+    seconds: 42
+    heal_after: 14
+    switches: {noc.example: {no_start_limit: true}}
+    drops: *direct
+    at_least: {late: 1}
+    show: [delay]
+  D3:
+    <<: *D3
+    title: Link cut for 14 s
+    switches: {}
+    at_least: {too_late: 1}
+    show: [late]
+
+  # What it costs. 300 requests without work: straight from gw-east to its agent, through gw-noc and
+  # gw-east, and through gw-hub as well
+  C1:
+    title: 1,000 more capabilities from east and west at once
+    fault: C1
+    seconds: 63
+    drops: *all
+    watch: gw-hub
+    at_most: {converged: 30, lost: 0, failed: 0}
+    at_least: {learned: 1000}
+    show: [memory, cpu]
+  C2-straight: &C2
+    title: Straight to the agent
+    fault: none
+    straight: true
+    seconds: 15
+    work: 0
+    at_most: {failed: 0}
+    at_least: {by.agent-east: 300}
+    show: [median, p99]
+  C2-two: {<<: *C2, title: Through two gateways, straight: false}
+  C2-three: {<<: *C2, title: Through three gateways, straight: false, shut: *direct}
+
 groups:
   faults:
-    scenarios: [F1, F2, F3, F4, F5, F6, F7, F8, N1, N2, N3]
+    scenarios: [
+      F1, F2, F3, F4, F5, F6, F7, F8, N1, N2, N3, F1-idle, F2-idle, F3-idle, F4-idle, F5-idle]
   attacks:
     scenarios: [
       H0, H0-off, H0-origin, H0-path,
@@ -240,8 +371,14 @@ groups:
       H3, H3-off, H3-origin, H3-path,
       H3b, H3b-path,
       H4, H5, H5-ip, H6, H7]
+  baselines:
+    scenarios: [
+      B0, B1, B2, D1-naive, D1, D2, D3-no-limit, D3, C1, C2-straight, C2-two, C2-three]
   ci:
-    scenarios: [F1, F2, F3, F4, F6, F7, F8, H1-off, H1, H2-origin, H2, H3-path, H3, H5-ip, H5]
+    scenarios: [
+      F1, F2, F3, F4, F6, F7, F8,
+      H1-off, H1, H2-origin, H2, H3-path, H3, H5-ip, H5,
+      D1-naive, D1, D2]
     # Shared runners stall now and then. They prove that it works, and never how fast
     lateness: 0.5
     at_most: {F1: {reroute: 3}, F2: {reroute: 6}, F3: {reroute: 3}, F4: {reroute: 6}}

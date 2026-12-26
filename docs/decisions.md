@@ -91,6 +91,11 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D78 | Without ABRP a transit uses a fixed table: a neighbor directly, everybody else through the own provider | Let it ask its own list too | gw-noc has chosen west, and hub's list could say something else. The table is what a proxy with a default route does, and a gateway cannot help with what it knows from ABRP |
 | D79 | In the lab every neighbor may announce 2,000 routes | 1,000 names in total, or two agents with 500 each | C1 is about 1,000 names on top of a lab that works. The normal limit is 1,000, so hub would end the session with 6/1. The default outside the lab stays |
 | D80 | For the time without any gateway (C2) gw-east itself asks its agent, with its own certificate | Let the agent answer noc-ops too | An agent answers one name, its gateway. A second way in, only to measure something, would weaken the rule for the whole lab. What is missing in this number is the network between two domains, and on one computer that is little |
+| D81 | The 1,000 names of C1 lie below `change.apply`, under the grant that is there | A grant for each of them | Section 3.10 has `max_extra` for this: the owner of a name signs once for everything one label below it. gw-noc still checks the grant and the signed hops of every route |
+| D82 | C1 and C2 are scenarios like all others, one with a fault that announces names and one without a fault | Two commands of their own | The runner, the run records, the limits and the repetition work for them as they are |
+| D83 | A run may be healed while the requests go on, and `healed` is that moment | End the load first, as in every other scenario | D2 and D3 are about what happens after a gateway or a link is back. The path that comes back with it must not count as an effect of the fault |
+| D84 | B0 is F1 again, for 45 s | Compare B1 and B2 with F1 | F1 runs for 12 s. In the chart all three need the same time and the same number of requests |
+| D85 | The limits for detection without requests are the timers and half a second more | What I measured and a bit more | A limit that comes from the measurement can only say that nothing has changed |
 
 ## Measured in Phase 8
 

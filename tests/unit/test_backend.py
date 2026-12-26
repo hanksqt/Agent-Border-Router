@@ -83,6 +83,25 @@ def test_every_attack_is_a_fault(tmp_path):
     assert "H4" in lab.faults()
 
 
+def test_many_names_are_announced_by_both(tmp_path):
+    lab = Canned(tmp_path, BEST)
+    lab.fault("C1")
+    asked = sorted(lab.asked, key=lambda one: one[0])
+    assert asked == [(domain, "POST", "/lab", {"extra": 1000}) for domain in (EAST, WEST)]
+
+
+def test_the_command_lines_of_both_clients(tmp_path):
+    lab = LocalBackend(gen.FILE, tmp_path)
+    assert lab.noc("load", APPLY)[-5:] == [
+        *("noc", "load", APPLY),
+        *("--config", f"{tmp_path}/local/noc/client.yaml"),
+    ]
+    assert lab.straight("load", APPLY)[-6:] == [
+        *("noc", "load", APPLY, "--straight"),
+        *("--config", f"{tmp_path}/local/east/straight.yaml"),
+    ]
+
+
 def test_a_lie_that_never_arrives(tmp_path, monkeypatch):
     """A run would show no request at agent-rogue, and that looks like a defense."""
     monkeypatch.setattr(backend, "READY", 0.1)

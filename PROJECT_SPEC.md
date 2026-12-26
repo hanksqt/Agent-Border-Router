@@ -1489,7 +1489,7 @@ A scenario run writes `runs/<UTC time>-<backend>-<scenario>-<n>/`:
 
 | File | Content |
 |---|---|
-| `run.json` | The name of its folder, scenario, backend, parameters, commit, machine facts, `start`, `t0`, `healed`, all metrics of 7.6, the limits that applied, and `problems`: why this run does not count |
+| `run.json` | The name of its folder, scenario, backend, parameters, commit, facts about the machine and the programs, `start`, `t0`, `healed`, `usage` (what a watched gateway needed), all metrics of 7.6, the limits that applied, and `problems`: why this run does not count |
 | `requests.jsonl` | One line per message: `planned` and `sent` (when), `seconds` (how long), `message`, `context` and `task` (ids), `by` (who did it), `error` and `why`. `error` is a name from 3.20, or what httpx or the SDK calls it. With `--ask` also `settled`: the state of the task, `never done`, or null if nobody could say |
 | `events.jsonl` | The logs of all gateways, merged by time |
 | `executions.jsonl` | One line per message id that an agent worked on, written by the agents |
@@ -1583,6 +1583,9 @@ The stand-in gets 13 of 20 [tested]. Tickets 3, 4, 7, 10, 14 and 16 are written 
 | N1 | Long distance: 10 ms extra per direction | not possible | on inet, eth1 to eth5: `tc qdisc add dev ethX root netem delay 10ms` |
 | N2 | One way loss: nothing reaches gw-east, but it can still send | not possible | on inet: `tc qdisc add dev eth2 root netem loss 100%` |
 | N3 | Bad line: 20 percent random loss for noc and east | not possible | on inet, eth1 and eth2: `tc qdisc add dev ethX root netem loss 20%` |
+| B2 | An operator corrects the directory | F1, and 1 s later `abr switch providers=[west.example]` at gw-noc | same |
+| C1 | Many names at once | `abr switch extra=1000` at gw-east and gw-west in the same moment | same |
+| none | Nothing happens | | |
 
 Heal for N1 to N3: `tc qdisc del dev ethX root`. `t0` is taken on the host right before the command starts, so every result includes the time that `docker exec` needs, 30 to 90 ms.
 
@@ -1721,7 +1724,7 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.noc.load` | `load(noc, capability, Plan(rate, seconds, work, pause, ask), write)` with fixed send times (Section 7.6) | 7 |
 | `abr.discovery` | `Discovery(neighbors, dns, source, events)` with `find(domain) -> Endpoints(session, data, ttl)` before every dial, `data(domain)` for requests, and `watch(domain)`, which asks again when an answer gets old | 7 |
 | `abr.lab.gen` | Reads `lab/lab.yaml`, writes everything under `run/` | 7 |
-| `abr.lab.backend` | `Backend(file, run)`, what both labs can do: `up() -> seconds`, `down()`, `stop()` (all roles, not the containers), `start(role)`, `signal(role, number)`, `states()`, `missing() -> what is wrong`, `fault(id) -> t0`, `heal() -> seconds`, `admin(domain, method, path, **body)`, `noc(*argv) -> command line`, `collect(folder, start)`. A role has the name of its node. `LocalBackend` | 7 |
+| `abr.lab.backend` | `Backend(file, run)`, what both labs can do: `up() -> seconds`, `down()`, `stop()` (all roles, not the containers), `start(role)`, `signal(role, number)`, `states()`, `missing() -> what is wrong`, `fault(id) -> t0`, `heal() -> seconds`, `admin(domain, method, path, **body)`, `noc(*argv) -> command line`, `straight(*argv)` (the same from gw-east to its own agent), `usage(role) -> CPU seconds, octets`, `versions()`, `collect(folder, start)`. A role has the name of its node. `LocalBackend` | 7 |
 | `abr.lab.clab` | `ClabBackend`, and `renew(file, run)`: new files for both labs, refused while one of them uses the old ones | 8 |
 | `abr.lab.attacks` | `Core(lab, ...)` and `Forwarder(...)`, subclasses of the normal ones that lie as `lab().attack` says (4.16) | 9 |
 | `abr.lab.baselines` | `Core(lab, ...)` and `Forwarder(...)`, subclasses of those in `abr.lab.attacks`: another source for the next hop, a missing rule, or more names (4.16) | 10 |
@@ -2555,16 +2558,21 @@ There is no second ABRP implementation to test against. Say so in the README. Th
 3. **`reroute`.** From `t0` until the answer of the first request that was sent after the last failed one. If nothing failed, until the answer of the first one that was sent after the path changed, because a fault needs a moment and until then the old way still answers. Resolution is one request interval, 50 ms.
 4. **`unknown`.** Requests that ended with `OUTCOME_UNKNOWN`. Expected about request rate times task duration when a process is killed. When it is frozen, only requests on connections that were open already can end like that. A new connection never finishes its TLS handshake, so nothing was sent and the request may take another way.
 5. **`twice`.** Message ids that appear more than once in all agents' execution logs together. This is the only proof against double execution, because client and gateways can both be wrong.
-6. **`settled`, `late`.** Unknown outcomes for which asking gave a final answer. Requests that an agent started more than the start limit plus 1 s after they were sent, from the same execution logs.
+6. **`settled`, `unsettled`, `late`, `delay`, `too_late`.** Unknown outcomes for which asking gave a final answer, and the others. Requests that an agent started more than the start limit plus 1 s after they were sent, from the same execution logs, and the longest time between the two. Requests that another gateway than the first one refused as `TOO_LATE`.
 7. **`answered by rogue`, `seen by rogue`.** The answer text names the agent. gw-rogue counts requests on its WAN listener. `refused` counts what gw-noc refused before the healing, by reason: routes, and cards with a wrong digest. Every run with a defense needs at least one, because an attack that never arrived looks the same otherwise.
 8. **`control_reroute`, `path`.** From `t0` to gw-noc's last `best_changed` event for this capability before the healing, and the path in it, nearest domain first. All containers share the host's clock, so times can be compared. A fault scenario names the path that has to come out. Otherwise a fault that does nothing would look like a success.
-9. **Idle detection.** The same faults without any load, measured with `control_reroute`. Live requests speed up detection, so both numbers belong in the report.
+9. **Idle detection.** The same faults without any load (`rate: 0`), measured with `control_reroute`. Live requests speed up detection, so both numbers belong in the report. The limits are the timers of Section 3.12 and half a second more: three probes for an agent, one more second if it is frozen, and the hold time for a gateway or a link.
 10. Every scenario runs 5 times. The report shows median, lowest and highest, never only the best run.
-11. A run is invalid and repeated, at most twice, if the lab was not healthy before `t0`, if a request failed before it, if one was sent more than 20 ms too late or too early, or if a session dropped that the scenario does not touch.
+11. A run is invalid and repeated, at most twice, if the lab was not healthy before `t0` (with closed sessions or other switches: if one of its roles did not run), if a request failed before it, if one was sent more than 20 ms too late or too early, or if a session dropped that the scenario does not touch.
 12. **`by`, `asked_again`.** Who answered, and how many requests a gateway sent once more after an unknown outcome.
 13. **`followed`, `moved`.** For tasks with two messages: who answered the second one if the fault came between them, and the tasks that two different agents worked on, from the execution logs.
-14. `twice` and `moved` have the limit 0 in every scenario whose capability is not safe, `late` in all of them.
+14. `twice` and `moved` have the limit 0 in every scenario whose capability is not safe, `late` in all of them. Only a scenario that is there to break such a rule has no limit for it.
 15. **`lost`, `slower`.** Sessions that ended between `t0` and the healing, each counted once although both ends write it down. How much longer the median request took after `t0` than before it, only of requests that were answered.
+16. **`recovered`.** Requests that were answered although they were sent after the first one that failed. 0 means that the outage never ended.
+17. **`learned`, `converged`.** Names that gw-noc has a route for since `t0` and never had before, and the time until the last of them came.
+18. **`cpu`, `memory`.** What one gateway needs, from the `/proc` of the host: percent of a core from 20 s after `t0` until the load ends, and its memory at that end.
+19. **`median`, `p99`.** Request time in ms, only of requests that were answered.
+20. **Healed on the way.** With `heal_after` all is healed while the requests go on. Then `healed` is that moment, and what gateways do afterwards does not count as an effect of the fault. What agents do counts until the end.
 
 ### 7.7 Fault scenarios
 
@@ -2572,10 +2580,10 @@ Sections 4.15 and 4.16 define the faults and attacks, Section 8.1 the targets. G
 
 | Group | Scenarios | Backend |
 |---|---|---|
-| `ci` | F1, F2, F3, F4, F6, F7, F8, H1, H2, H3, H5, each attack also without its defense, D1, D2 | local |
-| `faults` | F1 to F8, N1, N2, N3 | clab |
+| `ci` | F1, F2, F3, F4, F6, F7, F8, H1, H2, H3, H5, each attack also without its defense, D1 with and without the rule, D2 | local |
+| `faults` | F1 to F8, N1, N2, N3, and F1 to F5 without requests (`F1-idle` and so on) | clab |
 | `attacks` | H0 to H7 | both |
-| `baselines` | B1, B2, D1, D2, D3, C1, C2 | clab |
+| `baselines` | B0 (F1 again, as long as the others), B1, B2, D1, D2, D3, C1, C2 | clab |
 
 ### 7.8 GitHub Actions
 
@@ -2738,7 +2746,7 @@ jobs:
 | N2 | Nothing reaches gw-east | reroute 4 s | not possible | not possible in my sandbox, 2.2 s expected | `reroute` |
 | N3 | 20 percent loss | Report only | not possible | not possible in my sandbox | `failed`, `session_down` |
 
-Detection without any traffic, local, 5 runs each: agent killed 2.3 to 3.0 s, agent frozen 3.1 to 3.9 s, gateway killed 0.01 s, gateway frozen 2.2 to 3.0 s. Measured with `control_reroute`. With traffic the first failed connection does the job of three probes.
+Detection without any traffic, local, 5 runs each: agent killed 2.3 to 3.0 s, agent frozen 3.1 to 3.9 s, gateway killed 0.01 s, gateway frozen 2.2 to 3.0 s. Measured with `control_reroute`. With traffic the first failed connection does the job of three probes. Limits: agent killed 3.5 s, agent frozen 4.5 s, gateway killed 0.5 s, gateway frozen 3.5 s, link cut 3.5 s.
 
 **Compared with doing it without routing** (agent-east killed)
 
@@ -2746,7 +2754,7 @@ Detection without any traffic, local, 5 runs each: agent killed 2.3 to 3.0 s, ag
 |---|---|---|---|---|
 | B1 | Fixed partner | Every request after `t0` fails | 190 of 190 failed | `failed` |
 | B2 | Directory entry kept for its TTL | Outage at most TTL plus 2 s | TTL 6 s: 63 failed, 3.6 s | `failed`, `reroute` |
-| ABRP | Routes | F1 | 0 of 190 failed, 0.10 s | `failed`, `reroute` |
+| B0 | Routes, that is ABRP | As F1 | 0 of 190 failed, 0.10 s | `failed`, `reroute` |
 
 **Never twice, never late** (gateway killed with 0.5 s tasks for D1 and D2, link cut for 14 s and then healed for D3)
 

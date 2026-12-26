@@ -127,6 +127,17 @@ def test_a_role_that_is_killed_or_frozen(healthy, fault, role, state):
     assert healthy.missing() == []
 
 
+def test_what_a_role_uses(healthy):
+    (before, memory), start = healthy.usage("gw-hub"), time.monotonic()
+    assert 20 * 2**20 < memory < 300 * 2**20
+    while healthy.usage("gw-hub")[0] == before:  # keepalives and probes need a little
+        assert time.monotonic() - start < 10
+        time.sleep(0.05)
+    assert healthy.usage("gw-hub")[0] - before < time.monotonic() - start
+    with pytest.raises(ValueError):
+        healthy.usage("gw-nobody")
+
+
 def test_drain_and_then_stop(healthy):
     """The agent works for two more seconds, and nobody sends it anything new by then."""
     before = time.time()

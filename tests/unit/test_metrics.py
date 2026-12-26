@@ -29,8 +29,8 @@ def event(t, ev, domain=NOC, **fields):
     return {"t": t, "ev": ev, "domain": domain, **fields}
 
 
-def measured(requests=(), events=(), executions=(), capability=APPLY):
-    return measure(capability, T0, HEALED, requests, events, executions)
+def measured(requests=(), events=(), executions=(), capability=APPLY, usage=None):
+    return measure(capability, T0, HEALED, requests, events, executions, usage)
 
 
 # reroute: until the first good answer after the last bad one
@@ -74,6 +74,39 @@ def test_a_second_outage_counts_too():
 
 def test_it_never_worked_again():
     assert measured([request(999.9), request(1000.04, 1, UNKNOWN)])["reroute"] is None
+
+
+def test_answers_after_the_first_failure():
+    """None of them means that the outage never ended."""
+    bad, good = [request(1000.04, 1, UNKNOWN), request(1000.14, 0.4, "NO_ROUTE")], request(999.9)
+    assert measured([good, *bad])["recovered"] == 0
+    between, late = request(1000.09), request(1000.19)
+    assert measured([late, *bad, between, good])["recovered"] == 2
+    assert measured([good, late])["recovered"] == 0  # there was no outage
+
+
+# settled: what the client found out about requests without an answer
+
+
+def test_outcomes_that_are_settled():
+    settled = ["TASK_STATE_COMPLETED", "never done", None]
+    lines = [request(1000 + n, 1, UNKNOWN, settled=one) for n, one in enumerate(settled)]
+    found = measured([*lines, request(1004, 1, UNKNOWN), request(1005, 0.3, "NO_ROUTE")])
+    assert (found["unknown"], found["settled"], found["unsettled"]) == (4, 2, 2)
+
+
+# How long a request takes
+
+
+def test_the_median_and_the_slowest_of_a_hundred():
+    """In milliseconds, and only of requests that were answered."""
+    lines = [request(1000 + n, (150 - n) / 1000) for n in range(150)]
+    failed = [request(1400 + n, 9, UNKNOWN) for n in range(50)]
+    found = measured([*lines, *failed])
+    assert (found["median"], found["p99"]) == (75.5, 149)  # 148.5 of 150 are 99 percent
+    found = measured([request(1000, 0.00314159)])
+    assert (found["median"], found["p99"]) == (3.1, 3.1)
+    assert (measured(failed)["median"], measured(failed)["p99"]) == (None, None)
 
 
 # control_reroute and path: when gw-noc had its last new route
@@ -149,8 +182,52 @@ def test_a_message_that_was_begun_too_late():
     """The start limit of 10 s and one more for clocks that differ."""
     lines = [request(1000), request(1001), request(1002)]
     begun = [execution(1000, after=11), execution(1001, after=11.1), execution(1002, after=26)]
+    begun += [execution(1002, "agent-west")]  # and once on time
     unknown = [execution(5, after=100)]  # nobody knows when that one was sent
-    assert measured(lines, executions=begun + unknown)["late"] == 2
+    found = measured(lines, executions=begun + unknown)
+    assert (found["late"], found["delay"]) == (2, 26)
+    assert measured(lines)["delay"] is None
+
+
+def test_what_a_later_gateway_refuses_as_too_late():
+    """gw-noc says the same when it finds no way in time. Then nothing has left it."""
+    events = [
+        event(1000 + n, "request_failed", domain, capability=APPLY, reason=reason)
+        for n, (domain, reason) in enumerate(
+            [(EAST, "TOO_LATE"), (HUB, "TOO_LATE"), (NOC, "TOO_LATE"), (EAST, "NO_ROUTE")]
+        )
+    ]
+    assert measured(events=events)["too_late"] == 2
+
+
+# learned and converged: many new names at once
+
+
+def test_when_all_new_names_have_a_route():
+    new = [f"{APPLY}.x{n}" for n in range(3)]
+    events = [
+        changed(1000.5, [EAST], capability=new[1]),
+        changed(1000.2, [EAST, HUB], capability=new[0]),
+        changed(1000.9, [WEST, HUB], capability=new[2]),
+        changed(1002.0, [EAST], capability=new[0]),  # a better one for a name it knows
+        changed(1003.0, [WEST, HUB]),  # an old name
+        changed(1004.0, [EAST], domain=HUB, capability=f"{APPLY}.x7"),
+        changed(1009.5, [EAST], capability=f"{APPLY}.x8"),  # healed
+        event(1000.1, "best_changed", capability=f"{APPLY}.x9", via=None, path=[]),
+    ]
+    found = measured(events=events)
+    assert (found["learned"], found["converged"]) == (3, pytest.approx(0.9))
+    assert (measured()["learned"], measured()["converged"]) == (0, None)
+
+
+# cpu and memory of one gateway
+
+
+def test_what_a_gateway_needs():
+    usage = {"seconds": 40.0, "cpu": 1.5, "memory": 60 * 2**20}
+    found = measured(usage=usage)
+    assert (found["cpu"], found["memory"]) == (3.75, 60)
+    assert (measured()["cpu"], measured()["memory"]) == (None, None)
 
 
 def test_requests_that_a_gateway_asked_again():
@@ -261,6 +338,7 @@ def record(metrics, at_most=None, at_least=None, path=None, show=()):
     """What a run.json says about its result."""
     found = measured([request(999.9)] * 240) | {"control_reroute": 0.2} | metrics
     return {
+        "parameters": {"watch": "gw-hub"},
         "metrics": found,
         "t0": T0,
         "healed": T0 + 60.2,
@@ -384,6 +462,48 @@ def test_a_run_that_does_not_count_is_never_a_success():
             {"at_most": {"control_reroute": 62}, "path": ""},
             "last route change after 48.32 s (limit 62)",
         ),
+        # Those of Phase 10. A limit of 0 that nobody has asked about needs no word
+        ({"twice": 0, "late": 0}, {"at_most": {"failed": 0, "twice": 0}}, "0 of 240 failed"),
+        (
+            {"failed": 177, "recovered": 0},
+            {"at_most": {"recovered": 0}, "at_least": {"failed": 100}},
+            "177 of 240 failed, 0 answered after the first failure",
+        ),
+        ({"twice": 10}, {"at_least": {"twice": 1}}, "10 executed twice"),
+        (
+            {"late": 2, "delay": 25.94},
+            {"at_least": {"late": 1}, "show": ["delay"]},
+            "2 ran late, the last one 25.9 s after it was sent",
+        ),
+        (
+            {"late": 0, "too_late": 2},
+            {"at_least": {"too_late": 1}, "show": ["late"]},
+            "2 refused as TOO_LATE, 0 ran late",
+        ),
+        (
+            {"unknown": 10, "settled": 10, "unsettled": 0, "twice": 0},
+            {
+                "at_most": {"unknown": 20, "unsettled": 0},
+                "at_least": {"settled": 1},
+                "show": ["twice"],
+            },
+            "10 outcome unknown, 10 of them settled, 0 executed twice",
+        ),
+        (
+            {"learned": 1000, "converged": 1.914, "lost": 0, "memory": 56.4, "cpu": 3.71},
+            {
+                "at_most": {"converged": 30, "lost": 0},
+                "at_least": {"learned": 1000},
+                "show": ["memory", "cpu"],
+            },
+            "no session lost in 60 s, 1000 new names, at gw-noc after 1.91 s (limit 30),"
+            " gw-hub uses 56 MiB, and then 3.7 percent of a core",
+        ),
+        (
+            {"failed": 0, "median": 3.2, "p99": 4.5},
+            {"at_most": {"failed": 0}, "show": ["median", "p99"]},
+            "0 of 240 failed, median 3.2 ms, 99th percentile 4.5 ms",
+        ),
     ],
 )
 def test_the_words_for_a_run(metrics, limits, text):
@@ -400,7 +520,7 @@ def book():
 
 
 def test_the_limits_of_section_8_1(book):
-    names = [name for name in book.scenarios if name[0] in "FN"]
+    names = [name for name in book.scenarios if name[0] in "FN" and "-" not in name]
     chosen = {name: one for name, one, _ in book.choose(names, None)}
     limits = {name: one.at_most for name, one in chosen.items()}
     safe = {"late": 0}
@@ -507,15 +627,90 @@ def test_every_attack_has_its_scenarios(book):
 def test_the_faults_of_the_containers(book):
     """The strict limits, unlike those for CI."""
     chosen = book.choose([], "faults")
-    assert [name for name, _, _ in chosen] == [*(f"F{n}" for n in range(1, 9)), "N1", "N2", "N3"]
+    faults, idle = [f"F{n}" for n in range(1, 9)], [f"F{n}-idle" for n in range(1, 6)]
+    assert [name for name, _, _ in chosen] == [*faults, "N1", "N2", "N3", *idle]
     assert chosen == book.choose([name for name, _, _ in chosen], None)
+
+
+def test_the_faults_that_nobody_looks_for(book):
+    """The same as with requests, only without them. The limits are the timers of Section 3.12."""
+    for name, limit in ("F1", 3.5), ("F2", 4.5), ("F3", 0.5), ("F4", 3.5), ("F5", 3.5):
+        busy, idle = (book.scenarios[f"{name}{more}"] for more in ("", "-idle"))
+        assert (idle.fault, idle.path, idle.drops) == (busy.fault, busy.path, busy.drops)
+        assert (idle.rate, idle.at_most, idle.at_least) == (0, {"control_reroute": limit}, {})
+        assert idle.seconds > limit + 1
+
+
+ALL_SESSIONS = {
+    *((NOC, EAST), (NOC, HUB), (NOC, ROGUE)),
+    *((HUB, EAST), (HUB, WEST), (HUB, ROGUE)),
+}
+
+
+def test_the_baselines_of_section_8_1(book):
+    chosen = {name: one for name, one, _ in book.choose(["B0", "B1", "B2"], None)}
+    assert {(one.rate, one.seconds, one.work) for one in chosen.values()} == {(20, 45, 0.02)}
+    abrp, fixed, directory = chosen.values()
+    assert (abrp.fault, abrp.shut, abrp.switches) == ("F1", (), {})
+    assert abrp.at_most.items() >= {"failed": 2, "reroute": 0.5}.items()
+    to_east = {"next_hop_source": "static", "providers": [EAST]}
+    assert (fixed.fault, fixed.switches) == ("F1", {NOC: to_east, HUB: to_east})
+    assert fixed.at_most["recovered"] == 0
+    assert fixed.at_least["failed"] >= 0.95 * 20 * 42  # all, but for those during the kill
+    either = {"next_hop_source": "directory", "directory_ttl": 30, "providers": [EAST, WEST]}
+    assert (directory.fault, directory.switches) == ("B2", {NOC: either, HUB: to_east})
+    assert (directory.at_most["reroute"], directory.at_least["by.agent-west"]) == (32, 1)
+    assert {*fixed.shut} == {*directory.shut} == ALL_SESSIONS
+
+
+def test_never_twice_and_never_late(book):
+    chosen = {name: one for name, one, _ in book.choose([], "baselines") if name[0] == "D"}
+    naive, abrp, asking, unlimited, limited = chosen.values()
+    assert list(chosen) == ["D1-naive", "D1", "D2", "D3-no-limit", "D3"]
+    for one in naive, abrp, asking:
+        assert (one.fault, one.rate, one.work) == ("F3", 20, 0.5)
+    assert naive.switches == {NOC: {"naive_retry": True}}
+    assert naive.at_least == {"twice": 1}
+    assert naive.at_most == {"late": 0}  # and none for what it is there to break
+    assert abrp.at_most.items() >= {"twice": 0, "moved": 0, "late": 0, "unknown": 20}.items()
+    assert (asking.heal_after, asking.ask, asking.at_most["unsettled"]) == (2, True, 0)
+    assert (asking.at_least, asking.at_most["twice"]) == ({"settled": 1}, 0)
+    for one in unlimited, limited:
+        assert (one.fault, one.rate, one.heal_after, one.seconds) == ("F5", 40, 14, 3 + 14 + 25)
+    assert unlimited.switches == {NOC: {"no_start_limit": True}}
+    assert unlimited.at_least == {"late": 1}
+    assert "late" not in unlimited.at_most
+    assert (limited.at_least, limited.at_most["late"]) == ({"too_late": 1}, 0)
+    assert not (abrp.switches or asking.switches or limited.switches)
+
+
+def test_what_it_costs(book):
+    chosen = {name: one for name, one, _ in book.choose([], "baselines") if name[0] == "C"}
+    many, *ways = chosen.values()
+    assert list(chosen) == ["C1", "C2-straight", "C2-two", "C2-three"]
+    assert (many.fault, many.watch, many.seconds) == ("C1", "gw-hub", 63)
+    assert many.at_most.items() >= {"converged": 30, "lost": 0, "failed": 0}.items()
+    assert (many.at_least, {*many.drops}) == ({"learned": 1000}, ALL_SESSIONS)
+    for one in ways:
+        assert (one.fault, one.work, one.rate * one.seconds) == ("none", 0, 300)
+        assert (one.at_least, one.at_most["failed"]) == ({"by.agent-east": 300}, 0)
+    straight, two, three = ways
+    assert (straight.straight, two.straight, three.straight) == (True, False, False)
+    assert (straight.shut, two.shut, three.shut) == ((), (), ((NOC, EAST),))
+
+
+def test_everything_is_in_the_report(book):
+    """Section 7.7: these three groups hold every scenario once."""
+    groups = [book.groups[name].scenarios for name in ("faults", "attacks", "baselines")]
+    assert sorted(sum(groups, ())) == sorted(book.scenarios)
 
 
 def test_a_group_has_its_own_limits(book):
     chosen = book.choose([], "ci")
     faults = ["F1", "F2", "F3", "F4", "F6", "F7", "F8"]
     attacks = ["H1-off", "H1", "H2-origin", "H2", "H3-path", "H3", "H5-ip", "H5"]
-    assert [name for name, _, _ in chosen] == faults + attacks
+    twice = ["D1-naive", "D1", "D2"]
+    assert [name for name, _, _ in chosen] == faults + attacks + twice
     assert {lateness for _, _, lateness in chosen} == {0.5}
     [(_, strict, lateness)] = book.choose(["F1"], None)
     assert lateness == 0.02
@@ -532,7 +727,7 @@ def test_a_group_has_its_own_limits(book):
     ("names", "group", "why"),
     [
         (["F9"], None, "there is no scenario F9, only F1, F2"),
-        ([], "all", "there is no group all, only faults, attacks, ci"),
+        ([], "all", "there is no group all, only faults, attacks, baselines, ci"),
         ([], None, "name scenarios or a group"),
     ],
 )
@@ -556,6 +751,8 @@ def test_a_scenario_that_does_not_exist(book, names, group, why):
             "no metric is rerout",
         ),
         (lambda tree: tree["scenarios"]["F1"].update(fault_after=12), "fault_after"),
+        (lambda tree: tree["scenarios"]["D2"].update(heal_after=-1), "heal_after"),
+        (lambda tree: tree["scenarios"]["F1"].update(rate=-1), "rate"),
     ],
 )
 def test_a_wrong_scenario_file(tmp_path, change, why):

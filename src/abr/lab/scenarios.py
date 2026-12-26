@@ -11,19 +11,20 @@ import subprocess
 import time
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterator, Sequence
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from functools import partial
+from math import ceil
 from pathlib import Path
 from statistics import median
 from typing import Annotated, Any, Self
 
-from pydantic import AfterValidator, field_validator, model_validator
+from pydantic import AfterValidator, Field, field_validator, model_validator
 
 from abr import ROOT, LabNotReady, jsonl
 from abr.config import Name, OfferName, Section
 from abr.dataplane.errors import Code
-from abr.lab.backend import NOC, ROGUE, Backend
+from abr.lab.backend import NOC, ROGUE, ROUTES, Backend
 from abr.names import Capability
 
 FILE = ROOT / "lab/scenarios.yaml"
@@ -31,6 +32,7 @@ FILE = ROOT / "lab/scenarios.yaml"
 FAULT_AFTER = 3.0  # seconds after the first request
 LATE = 11.0  # seconds: the start limit of 3.20, and one more for the clocks
 PATIENCE = 90.0  # seconds, longer than any client waits for its last answer
+CALM = 20.0  # seconds after the fault, then a watched gateway only does what it always has to do
 TRIES = 3
 
 type Record = dict[str, Any]  # a run.json, or one line of another file
@@ -46,11 +48,16 @@ def measure(
     requests: Collection[Record],
     events: Collection[Record],
     executions: Collection[Record],
+    usage: Record | None = None,
 ) -> Record:
     """All metrics of Section 7.6 from the files of one run."""
     requests = sorted(requests, key=lambda one: one["sent"])
     failed = [one for one in requests if one["error"]]
+    good = [one for one in requests if not one["error"]]
     errors = Counter(one["error"] for one in failed)
+    unknown = errors[Code.OUTCOME_UNKNOWN.name]
+    settled = sum(one.get("settled") is not None for one in failed)
+    took = sorted(one["seconds"] * 1000 for one in good)
 
     routes = [
         one
@@ -62,7 +69,13 @@ def measure(
 
     # If nothing failed, the old way was good until the new one was there
     moved = max([t0, *(one["sent"] for one in failed)]) if failed else route and route["t"]
-    good = next((one for one in requests if moved and one["sent"] > moved), None)
+    back = next((one for one in requests if moved and one["sent"] > moved), None)
+
+    new: dict[str, float] = {}  # names that gw-noc has not heard of before, and when it did
+    for one in events:
+        if (one["ev"], one["domain"]) == ("best_changed", NOC) and t0 <= one["t"] < healed:
+            if one["via"] and (name := one["capability"]) not in ROUTES:
+                new[name] = min(one["t"], new.get(name, healed))
 
     ends = Counter(
         (one["domain"], one["neighbor"])
@@ -70,8 +83,7 @@ def measure(
         if one["ev"] == "session_down" and t0 <= one["t"] < healed
     )
     before, after = (
-        [one["seconds"] for one in requests if not one["error"] and (one["sent"] < t0) == early]
-        for early in (True, False)
+        [one["seconds"] for one in good if (one["sent"] < t0) == early] for early in (True, False)
     )
 
     begun: dict[str, float] = {}
@@ -82,12 +94,12 @@ def measure(
             followed[one["by"]] += 1
 
     asked = {one["message"]: one for one in requests}
-    late = set()
+    waited: dict[str, float] = {}  # the longest time until an agent began
     agents = defaultdict(set)
     for one in executions:
         if request := asked.get(one["message"]):
-            if one["t"] - request["sent"] > LATE:
-                late.add(one["message"])
+            wait = one["t"] - request["sent"]
+            waited[one["message"]] = max(wait, waited.get(one["message"], wait))
             if request["task"]:
                 agents[request["task"]].add(one["agent"])
     times = Counter(one["message"] for one in executions)
@@ -104,21 +116,35 @@ def measure(
         "requests": len(requests),
         "failed": len(failed),
         "errors": dict(errors),
-        "unknown": errors[Code.OUTCOME_UNKNOWN.name],
+        "unknown": unknown,
+        "settled": settled,
+        "unsettled": unknown - settled,
+        "recovered": sum(one["sent"] > failed[0]["sent"] for one in good) if failed else 0,
         "by": dict(Counter(one["by"] for one in requests if one["by"])),
-        "reroute": round(good["sent"] + good["seconds"] - t0, 4) if good else None,
+        "median": round(median(took), 1) if took else None,
+        "p99": round(took[ceil(len(took) * 0.99) - 1], 1) if took else None,
+        "reroute": round(back["sent"] + back["seconds"] - t0, 4) if back else None,
         "control_reroute": round(route["t"] - t0, 4) if route else None,
         "path": " ".join(name.split(".")[0] for name in route["path"][::-1]) if route else None,
         # Both ends write down that a session is lost, or only one of them
         "lost": sum(max(ends[a, b], ends[b, a]) for a, b in {tuple(sorted(pair)) for pair in ends}),
         "slower": round(median(after) - median(before), 4) if before and after else None,
+        "learned": len(new),
+        "converged": round(max(new.values()) - t0, 4) if new else None,
         "asked_again": sum(one["ev"] == "asked_again" for one in events),
         "followed": dict(followed),
         "twice": sum(count > 1 for count in times.values()),
         "moved": sum(len(names) > 1 for names in agents.values()),
-        "late": len(late),
+        "late": sum(wait > LATE for wait in waited.values()),
+        "delay": round(max(waited.values()), 2) if waited else None,
+        "too_late": sum(
+            one["ev"] == "request_failed" and one["reason"] == "TOO_LATE" and one["domain"] != NOC
+            for one in events
+        ),
         "seen": sum((one["ev"], one["domain"]) == ("seen", ROGUE) for one in events),
         "refused": dict(refused),
+        "cpu": round(100 * usage["cpu"] / usage["seconds"], 2) if usage else None,
+        "memory": round(usage["memory"] / 2**20) if usage else None,
     }
 
 
@@ -171,9 +197,13 @@ def verdict(record: Record) -> tuple[bool, str]:
         missed.append(f"the path is {path or 'none'} and not {wanted or 'none'}")
 
     said = []
+    # Every scenario has a limit of 0 for these three. They need words only if it is about them
+    quiet = {"twice", "moved", "late"} - {*at_least, *record["show"]}
     if "failed" in shown:
         limit = f" (limit {at_most['failed']:g})" if at_most.get("failed") else ""
         said.append(f"{metrics['failed']} of {metrics['requests']} failed{limit}")
+    if "recovered" in shown:
+        said.append(f"{metrics['recovered']} answered after the first failure")
     if "requests" in shown:
         said.append(f"{metrics['requests']} messages sent")
     for name in shown:
@@ -185,6 +215,16 @@ def verdict(record: Record) -> tuple[bool, str]:
         said.append(f"refused as {' and '.join(metrics['refused'])}")
     if "unknown" in shown:
         said.append(f"{metrics['unknown']} outcome unknown")
+    if "settled" in shown:
+        said.append(f"{metrics['settled']} of them settled")
+    if "twice" in shown and "twice" not in quiet:
+        said.append(f"{metrics['twice']} executed twice")
+    if "too_late" in shown:
+        said.append(f"{metrics['too_late']} refused as TOO_LATE")
+    if "late" in shown and "late" not in quiet:
+        said.append(f"{metrics['late']} ran late")
+    if "delay" in shown and metrics["delay"] is not None:
+        said.append(f"the last one {metrics['delay']:.1f} s after it was sent")
     if "reroute" in at_most and metrics["reroute"] is not None:
         said.append(f"reroute {metrics['reroute']:.2f} s (limit {at_most['reroute']:g})")
     if "control_reroute" in at_most and metrics["control_reroute"] is not None:
@@ -199,6 +239,19 @@ def verdict(record: Record) -> tuple[bool, str]:
         said.append(f"{sessions} lost in {record['healed'] - record['t0']:.0f} s")
     if "slower" in shown and metrics["slower"] is not None:
         said.append(f"median request time grows by {metrics['slower'] * 1000:.0f} ms")
+    if "learned" in shown:
+        said.append(f"{metrics['learned']} new names")
+    if "converged" in at_most and metrics["converged"] is not None:
+        limit = f"(limit {at_most['converged']:g})"
+        said.append(f"at gw-noc after {metrics['converged']:.2f} s {limit}")
+    if "memory" in shown and metrics["memory"] is not None:
+        said.append(f"{record['parameters']['watch']} uses {metrics['memory']:.0f} MiB")
+    if "cpu" in shown and metrics["cpu"] is not None:
+        said.append(f"and then {metrics['cpu']:.1f} percent of a core")
+    if "median" in shown and metrics["median"] is not None:
+        said.append(f"median {metrics['median']:.1f} ms")
+    if "p99" in shown and metrics["p99"] is not None:
+        said.append(f"99th percentile {metrics['p99']:.1f} ms")
     if "path" in shown:
         said.append(f"path is {path}")
     if metrics["followed"]:
@@ -233,11 +286,15 @@ class Scenario(Section):
     fault: str
     capability: OfferName = Capability.parse("netops.example/change.apply")
     safe: bool = False
-    rate: float = 20  # requests per second
+    rate: float = Field(default=20, ge=0)  # requests per second. With 0 nobody asks for anything
     seconds: float = 12
     work: float = 0.02  # seconds
     pause: float | None = None  # seconds until each task gets a second message
+    ask: bool = False  # the client finds out what became of requests without an answer
+    straight: bool = False  # from gw-east to its agent, without a gateway in between
     fault_first: bool = False  # before the first request, and not 3 s after it
+    heal_after: float | None = Field(default=None, gt=0)  # seconds, while the requests go on
+    watch: str | None = None  # what this role needs once the fault is CALM seconds old
     switches: dict[Name, dict[str, Any]] = {}  # of the gateways, for this run (Section 4.16)
     shut: tuple[tuple[Name, Name], ...] = ()  # sessions that are closed before anything begins
     path: str | None = None
@@ -285,8 +342,11 @@ class Scenarios(Section):
                 known = ", ".join(self.scenarios)
                 raise ValueError(f"there is no scenario {name}, only {known}")
             one = self.scenarios[name]
-            never = ["late"] if one.safe else ["late", "twice", "moved"]
-            limits = dict.fromkeys(never, 0.0) | one.at_most | rules.at_most.get(name, {})
+            never = {"late"} if one.safe else {"late", "twice", "moved"}
+            # A rule is missing on purpose if the scenario asks for what that rule prevents
+            never -= {"twice", "moved"} if "twice" in one.at_least else one.at_least.keys()
+            limits = dict.fromkeys(sorted(never), 0.0)
+            limits |= one.at_most | rules.at_most.get(name, {})
             chosen.append((name, one.model_copy(update={"at_most": limits}), rules.lateness))
         return chosen
 
@@ -300,7 +360,7 @@ class Runner:
     def __init__(self, backend: Backend, runs: Path) -> None:
         self._backend, self._runs = backend, runs
         backend.stop()  # what runs could be older than the code whose commit is written down
-        self._facts = {"commit": _commit(), "machine": _machine()}
+        self._facts = {"commit": _commit(), "machine": _machine() | backend.versions()}
 
     def run(self, name: str, scenario: Scenario, lateness: float, number: int) -> Iterator[Record]:
         """The records of up to three tries. Only the last one can count."""
@@ -326,31 +386,33 @@ class Runner:
         folder = self._runs / run
         folder.mkdir(parents=True)
         file = folder / "requests.jsonl"
-        plan = ["--rate", one.rate, "--seconds", one.seconds, "--work", one.work]
-        plan += [] if one.pause is None else ["--pause", one.pause]
-        command = backend.noc("load", str(one.capability), *map(str, plan))
-        with (
-            file.open("wb") as output,
-            subprocess.Popen(
-                command, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.PIPE, text=True
-            ) as load,
-        ):
-            try:
-                if t0 is None:
-                    backend.wait([], partial(self._no_answer, load, file))
-                    wrong = [f"before the fault, {one}" for one in backend.missing()]
-                    first = next(jsonl.read(file))["planned"]
-                    time.sleep(max(0.0, first + FAULT_AFTER - time.time()))
-                    t0 = backend.fault(one.fault)
-                _, said = load.communicate(timeout=one.seconds + (one.pause or 0) + PATIENCE)
-            except subprocess.TimeoutExpired:
-                raise LabNotReady("abr noc load did not end") from None
-            finally:
-                load.kill()
-        if load.returncode and one.at_most.get("requests") != 0:  # with 0 it has to give up
-            wrong.append(_failed(said))
+        healed = usage = None
+        with self._load(one, file) as load:
+            if t0 is None:
+                wrong = self._before_the_fault(one, load, file)
+                t0 = backend.fault(one.fault)
+            if one.heal_after:
+                _sleep_until(t0 + one.heal_after)
+                healed = time.time()
+                backend.heal()
+            if one.watch:
+                _sleep_until(t0 + CALM)
+                began, (cpu, _) = time.monotonic(), backend.usage(one.watch)
+            if load:
+                try:
+                    _, said = load.communicate(timeout=one.seconds + (one.pause or 0) + PATIENCE)
+                except subprocess.TimeoutExpired:
+                    raise LabNotReady("abr noc load did not end") from None
+                if load.returncode and one.at_most.get("requests") != 0:  # then it has to give up
+                    wrong.append(_failed(said))
+            else:
+                _sleep_until(t0 + one.seconds)
+            if one.watch:
+                used, memory = backend.usage(one.watch)
+                seconds = time.monotonic() - began
+                usage = {"seconds": seconds, "cpu": used - cpu, "memory": memory}
 
-        healed = time.time()
+        healed = healed or time.time()
         try:
             # A frozen role does what is left of its work only now, and that counts, too
             backend.heal()
@@ -372,7 +434,10 @@ class Runner:
             "start": start,
             "t0": t0,
             "healed": healed,
-            "metrics": measure(str(one.capability), t0, healed, requests, events, executions),
+            "usage": usage,
+            "metrics": measure(
+                str(one.capability), t0, healed, requests, events, executions, usage
+            ),
             "path": one.path,
             "at_most": one.at_most,
             "at_least": one.at_least,
@@ -384,12 +449,49 @@ class Runner:
         (folder / "run.json").write_text(json.dumps(record, indent=2) + "\n")
         return record
 
+    @contextmanager
+    def _load(self, one: Scenario, file: Path) -> Iterator[subprocess.Popen[str] | None]:
+        """The requests of this scenario, or None if there are none. They end with the block."""
+        plan = ["--rate", one.rate, "--seconds", one.seconds, "--work", one.work]
+        plan += [] if one.pause is None else ["--pause", one.pause]
+        plan += ["--ask"] if one.ask else []
+        from_there = self._backend.straight if one.straight else self._backend.noc
+        command = from_there("load", str(one.capability), *map(str, plan))
+        with file.open("wb") as output:
+            if not one.rate:
+                yield None
+                return
+            with subprocess.Popen(
+                command, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.PIPE, text=True
+            ) as load:
+                try:
+                    yield load
+                finally:
+                    load.kill()
+
+    def _before_the_fault(
+        self, one: Scenario, load: subprocess.Popen[str] | None, file: Path
+    ) -> list[str]:
+        """Waits until it is time. Returns what is wrong before that."""
+        backend = self._backend
+        if load:
+            backend.wait([], partial(self._no_answer, load, file))
+        # With closed sessions or other switches a lab is never healthy, but everything has to run
+        found = backend.stopped() if one.shut or one.switches else backend.missing()
+        if load:
+            _sleep_until(next(jsonl.read(file))["planned"] + FAULT_AFTER)
+        return [f"before the fault, {what}" for what in found]
+
     def _no_answer(self, load: subprocess.Popen[str], file: Path) -> list[str]:
         if any(jsonl.read(file)):
             return []
         if load.poll() is not None:
             raise LabNotReady(_failed(load.stderr.read() if load.stderr else ""))
         return ["abr noc load has no answer yet"]
+
+
+def _sleep_until(when: float) -> None:
+    time.sleep(max(0.0, when - time.time()))
 
 
 def _failed(said: str) -> str:
