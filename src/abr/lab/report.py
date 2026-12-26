@@ -161,8 +161,7 @@ A gateway dies or a link is cut in the middle of changes:
 What it costs:
 
 {converged}
-{ways}
-"""
+{ways}"""
 
 
 class Results(NamedTuple):
