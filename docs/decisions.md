@@ -107,6 +107,11 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D94 | The evaluation of Claude names a hash over the prompt, the list and the tickets | The commit, like a run of the lab | Every commit would make it old, and asking again costs money. The hash is another one only if one of the three has changed |
 | D95 | The forced tool stays | Structured outputs, which Haiku 5.5 supports too | The comparison with the list in code is needed with both, and the forced tool was planned and tested |
 | D96 | `make tools` takes `tla2tools.jar` out of a numbered version of the TLA+ editor extension | The release page of TLA+, as Section 5.3 had it, or the older 1.7.4 | The project replaces the jar of its release v1.8.0 after every change, so on December 26 the checksum did not match any more and nobody could have run `make tools`. The extension has the very same file, and a published version of it stays. 1.7.4 does not know `ALIAS`, which prints the counterexamples |
+| D97 | `abr.checks.p12` runs the A2A kit and the DNS-AID library itself. There is no `tests/interop`, no marker and no `scripts/run-tck.sh` | pytest tests that start the kit | The kit is a test suite already. What counts is the comparison of two of its runs, test by test |
+| D98 | `scripts/tck-agent.py` takes only the executor out of the kit's agent and serves it with our own listener | The kit's `main()` | That one listens on every address, has no TLS and needs gRPC in our environment. With our listener the same agent can take the place of agent-east behind gw-east |
+| D99 | The kit gets the newest wheels from before December 26, 2026 (UTC) | Its own `uv.lock` | The lock file has gRPC 1.78.0, which has no wheel for Python 3.15 and would be compiled for minutes, on every CI run |
+| D100 | A gateway reads A2A's fields under their JSON names and under their proto names | Refuse `context_id`, as it did until Phase 12 | A2A 1.0.1 wants camelCase, but its SDK reads both names and its conformance kit sends `context_id`. Both at once are still refused, because then nobody knows which one the agent takes |
+| D101 | `plain_lan` needs a restart | Change it at any time, as Section 4.16 had it | It decides how a listener is opened. A switch that only the conformance kit needs should not make that harder |
 
 ## Measured in Phase 8
 

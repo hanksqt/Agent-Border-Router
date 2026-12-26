@@ -1678,6 +1678,8 @@ Agent-Border-Router/
     preflight.sh             Phase 0
     fetch-tools.sh           CoreDNS, tla2tools and the A2A kit into vendor/, with checksums
     planted-bugs.py          Section 7.3
+    tck-agent.py             the A2A kit's own agent, alone or as agent-east
+    run-dns-aid.py           one lookup with the DNS-AID library
   src/abr/                   Section 5.2
   tests/
     unit/  property/  dissector/  local/  lab/
@@ -2349,19 +2351,23 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
 
 1. **Goal:** two tools that know nothing about ABRP confirm that it does not break the standards around it.
 2. **Depends on:** Phase 7. **Read first:** Sections 7.5, 4.9, 4.16.
-3. **Files:** `scripts/run-tck.sh`, `scripts/run-dns-aid.py`, `src/abr/checks/p12.py`, `docs/interop.md`, jobs in `ci.yml`.
+3. **Files:** `scripts/tck-agent.py`, `scripts/run-dns-aid.py`, `src/abr/checks/p12.py`, `docs/interop.md`, the job `interop` in `ci.yml`. Changes in `scripts/fetch-tools.sh`, `abr.config`, `abr.gateway`, `abr.dataplane` and `lab/abr.clab.yml`.
 4. **Steps:**
    1. The A2A conformance kit. Get it at the pinned commit with `make tools-tck`. It needs Python 3.15, which uv downloads, and its own environment in `vendor/`.
-   2. Run the kit's own Python agent with JSON-RPC only and test it directly. That is the reference.
+   2. Run the kit's own Python agent with JSON-RPC only and test it directly. That is the reference. The kit's own way to start it listens on all addresses and needs gRPC, so `scripts/tck-agent.py` takes only the part that answers.
    3. Put the same agent behind gw-east, shut the session between noc and east, switch gw-noc to `plain_lan`, and point the kit at `http://127.10.1.1:8443/cap/netops.example/change.apply.srlinux`. Now every request passes noc, hub and east.
    4. Compare test by test. Passing means: nothing fails through ABRP that does not also fail directly.
    5. DNS-AID: install the library at the pinned commit into its own environment and let it look up `east.example` on our CoreDNS with `protocol="a2a"` and `name="gw"`.
+   6. Set the version to 1.0.0 with the last change in `src/`, go through all of the code once more, and then make the runs of Phase 10 again. Every record names the code it was made with, so a release whose code is newer than its numbers would have none.
 5. **Watch out for:**
    1. The kit cannot present a client certificate. `plain_lan` exists only for it and must be refused without `ABR_LAB=1`.
    2. My result: directly 85 passed and 3 failed, through three domains 87 passed and 1 failed. Two caching tests pass only through the gateway, because it adds `Cache-Control` and `ETag`. The remaining failure, CORE-SEND-003, is the kit's own agent. Report it like that and do not claim that ABRP makes agents better.
    3. Use the kit's defaults and `--transport jsonrpc`. 175 tests are skipped, 126 of them because they need gRPC or REST and 30 because they are about push notifications.
    4. Without `protocol="a2a"` the DNS-AID library returned nothing useful for these records.
    5. Keep both tools out of `pyproject.toml`. Their dependencies are not ours.
+   6. The kit found two things in the gateway. It adds a slash to the URL of the card, and its `ListTasks` tests send `context_id`. Both are allowed now (Section 3.19). A gateway that refuses them fails 5 tests that the agent passes alone.
+   7. The kit's `uv.lock` holds a gRPC without a wheel for Python 3.15. `make tools-tck` takes the newest wheels from before a fixed moment instead of compiling it.
+   8. Compare sets of tests and not only two numbers. One test that got worse and another that got better would look like no change.
 6. **Check:** `make check-p12`
    ```
    PASS tck.direct: kit's own agent without ABRP, <85> passed, <3> failed
@@ -2429,7 +2435,7 @@ Only after v1.0.0, each as its own small project with its own check.
 | Dissector | `tests/dissector`, `dissector` | tshark | Every push | Golden captures decoded by TShark |
 | Local | `tests/local`, `local` | Child processes on loopback | Every push | Sessions, TLS, A2A forwarding, scenarios without Docker |
 | Model | `tla/` | Java | Quick set every push, full set weekly | The design |
-| Interop | `tests/interop`, `interop` | Kit and library in `vendor/` | Every push | A2A conformance, DNS-AID discovery |
+| Interop | `make tck`, `make interop-dns` | Kit and library, each in its own environment | Every push | A2A conformance, DNS-AID discovery |
 | Lab | `tests/lab`, `lab` | Docker, containerlab | Laptop only | Topology, network faults, all numbers in the report |
 
 1. Every reason code, every error code and every notification code appears in at least one test. A unit test compares the enums in the code with the tables in `docs/protocol.md`.
@@ -2992,7 +2998,7 @@ Thumbs.db
 | V4 | How many tickets does Haiku get right? | Phase 11 | Whatever the result is, report it. The stand-in's 13 is the lower bar |
 | V5 | Do the quick TLC runs fit into a CI job? | Phase 4 | Yes [tested]: the whole job takes 52 s, with Java and the tools |
 | V6 | Is the name ABRP still free when you publish? | Phase 13 | I found no agent protocol with this name on December 25, 2026. I dropped ACRP because "Agentic Commerce Resolution Protocol" uses it. The letters also stand for A Better Routeplanner, an app for electric cars, and network people may think of OSPF's area border router (ABR). So write the full name in titles and posts |
-| V7 | Do the DNS-AID parameter numbers stay as they are? | Phase 12 | They are configurable |
+| V7 | Do the DNS-AID parameter numbers stay as they are? | Phase 12: yes, library 0.28.1 still has 65402 and 65409 | They are configurable |
 | V8 | Is the `python:3.14.11-slim-trixie` digest still on Docker Hub? | Phase 8 | Not needed: it was already on the laptop, and the image was built from it |
 | V9 | Loopback addresses other than 127.0.0.1 under mirrored WSL networking | Phase 0 | Switch `.wslconfig` back to NAT networking |
 | V10 | `max_routes`, body limits, reload, second keys, the LAN client name rule: specified, never built | Phases 1, 5, 6 | Small rules. If one turns out wrong, change it as a recorded decision |

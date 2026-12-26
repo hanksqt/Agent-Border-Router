@@ -1,4 +1,4 @@
-"""Phase 12: tools that know nothing about ABRP. `python -m abr.checks.p12 tck` runs one."""
+"""Phase 12: two tools that know nothing about ABRP. `python -m abr.checks.p12 tck` runs one."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from xml.etree import ElementTree
 import yaml
 
 from abr import ROOT, LabNotReady
+from abr.checks.common import sh
 from abr.checks.report import Check, run_checks
 from abr.lab import gen
 from abr.lab.backend import EAST, NOC, LocalBackend
@@ -140,10 +141,24 @@ def compared() -> tuple[bool, str]:
     return not missing, f"{', '.join(missing) or 'no test'} fails through ABRP that passes directly"
 
 
+def found_in_dns() -> tuple[bool, str]:
+    zones = lab()
+    dns = zones.lab.dns
+    try:
+        zones.start("dns")
+        said = sh(
+            "uv", "run", "scripts/run-dns-aid.py", EAST, f"{dns.loopback}#{dns.loopback_port}"
+        )
+    finally:
+        zones.down()
+    return said == "gw a2a gw.east.example 8443", said or "the library found nothing"
+
+
 CHECKS: list[Check] = [
     ("tck.direct", alone),
     ("tck.through", behind),
     ("tck.compare", compared),
+    ("dnsaid.found", found_in_dns),
 ]
 
 if __name__ == "__main__":
