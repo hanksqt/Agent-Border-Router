@@ -2218,7 +2218,7 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
    PASS capture: ABRP and TLS decoded from the capture, 0 malformed
    check-p8: PASS (18/18)
    ```
-   The numbers for N1 and N2 are predictions, because my sandbox has no netem [verify V1]. For N1, one round trip more on a reused connection costs 20 ms, a new TLS connection needs three round trips, so 60 ms [inferred].
+   The numbers for N1 and N2 were predictions, because my sandbox has no netem. On the laptop they came true: 20 ms and 2.30 s (V1). For N1, one round trip more on a reused connection costs 20 ms, a new TLS connection needs three round trips, so 60 ms [inferred].
 
 ### Phase 9: Attacks and defenses
 
@@ -2954,14 +2954,14 @@ Thumbs.db
 
 | ID | Question only your machine or a live service can answer | Settled in | Fallback |
 |---|---|---|---|
-| V1 | Do the netem scenarios behave as predicted? | Phase 8 | Cut links with `ip rule ... blackhole`, which is tested, and drop N1 to N3 |
+| V1 | Do the netem scenarios behave as predicted? | Phase 8 | Yes [tested]: 20 ms more per request in N1, 2.30 s in N2 |
 | V2 | Failover times on your laptop inside WSL2 | Phases 7, 8 | Report what you measure. If sessions flap without a fault, raise the hold time to 6 s and say so |
 | V3 | Does Claude Haiku 5.5 support structured outputs? | Phase 11, optional | Forced tool, which is the plan anyway |
 | V4 | How many tickets does Haiku get right? | Phase 11 | Whatever the result is, report it. The stand-in's 13 is the lower bar |
 | V5 | Do the quick TLC runs fit into a CI job? | Phase 4 | Yes [tested]: the whole job takes 52 s, with Java and the tools |
 | V6 | Is the name ABRP still free when you publish? | Phase 13 | I found no agent protocol with this name on December 25, 2026. I dropped ACRP because "Agentic Commerce Resolution Protocol" uses it. The letters also stand for A Better Routeplanner, an app for electric cars, and network people may think of OSPF's area border router (ABR). So write the full name in titles and posts |
 | V7 | Do the DNS-AID parameter numbers stay as they are? | Phase 12 | They are configurable |
-| V8 | Is the `python:3.14.11-slim-trixie` digest still on Docker Hub? | Phase 8 | It is on your machine from AI-Fabric-Bench. Otherwise pull the tag and record the new digest |
+| V8 | Is the `python:3.14.11-slim-trixie` digest still on Docker Hub? | Phase 8 | Not needed: it was already on the laptop, and the image was built from it |
 | V9 | Loopback addresses other than 127.0.0.1 under mirrored WSL networking | Phase 0 | Switch `.wslconfig` back to NAT networking |
 | V10 | `max_routes`, body limits, reload, second keys, the LAN client name rule: specified, never built | Phases 1, 5, 6 | Small rules. If one turns out wrong, change it as a recorded decision |
 | V11 | Is the `ubuntu-26.04` runner available to this repo? | Phase 1 | AI-Fabric-Bench's workflow uses the same label. I could not see its run results, and actionlint 1.7.12 does not know the label yet. The packages exist in Ubuntu 26.04 [tested in a 26.04 root file system]. Otherwise use `ubuntu-24.04`: its TShark 4.2.2 works with the dissector [tested], Java is there, and kramdown-rfc comes with `gem install kramdown-rfc` |

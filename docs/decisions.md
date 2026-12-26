@@ -79,3 +79,27 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D66 | A scenario command starts all roles new before its first run | Use the roles that are running | They could be older than the code whose commit the record names |
 | D67 | `make capture` ends every session of gw-noc and lets it begin anew | Only record, or restart gw-noc | TLS 1.3 cannot be decrypted without the handshake, so a file without a new session has no ABRP in it. A restart would also break the requests that are under way |
 | D68 | The load generator starts each request when it is due | Start a task for every request at the beginning, and let it wait | 1260 tasks need 18 ms to start, so the first request of N1 left 18 ms late, and 20 is the limit |
+
+## Measured in Phase 8
+
+The lab in containers on my laptop (8 CPUs, 11.7 GiB, WSL2), one run of each scenario at commit `f4b43a8`. The report has five runs of each. 240 requests at 20 per second unless noted, and the agent works 20 ms on each.
+
+| ID | Failed | Of these unknown | Route moved after | First good answer after | Path afterwards |
+|---|---|---|---|---|---|
+| F1 | 0 | 0 | 0.10 s | 0.20 s | hub west |
+| F2 | 2 | 2 | 1.21 s | 1.31 s | hub west |
+| F3 | 0 | 0 | 0.09 s | 0.13 s | hub west |
+| F4 | 1 | 1 | 2.16 s | 2.29 s | hub west |
+| F5 | 1 | 1 | 1.16 s | 1.19 s | hub east |
+| F6, work of 0.5 s | 0 | 0 | 0.12 s | 0.66 s | hub west |
+| F7, work of 0.5 s | 0, 10 asked again | 0 | 0.10 s | 0.66 s | hub west |
+| F8, two messages per task | 2 | 2 | 1.21 s | 1.24 s | hub east |
+| N1, 1260 requests | 0 | 0 | did not move | | |
+| N2 | 1 | 1 | 2.16 s | 2.30 s | hub west |
+| N3, 252 requests | 0 | 0 | moved more than once | | |
+
+- Every time includes `docker exec`, which needs 80 to 100 ms before the fault happens.
+- N1 makes a request 20 ms slower at the median, one round trip. No session was lost in a minute.
+- N3 is different every time. Three runs lost 0, 2 and 1 sessions, and 0, 15 and 0 of 252 requests.
+- `make lab-up` takes 5 s from nothing. The lab is healthy 2.2 to 2.5 s after the first process starts.
+- Memory during a load, in MiB: gw-east 74, gw-noc 73, gw-hub 71, agent-west 66, gw-west 63, agent-east 62, agent-hub 58, agent-rogue 56, gw-rogue 53, noc-ops 52, dns 10, inet 1. Together 0.6 GiB.
