@@ -5,7 +5,7 @@ Agent-Border-Router is a border router for AI agents. It speaks ABRP, a small BG
 | Field | Value |
 |---|---|
 | Owner | Hank (github.com/hanksqt) |
-| Repo | `github.com/hanksqt/Agent-Border-Router` (not reachable on December 25, 2026, so Phase 0 creates it) |
+| Repo | `github.com/hanksqt/Agent-Border-Router` (created on December 26, 2026) |
 | Local path | `~/code/Agent-Border-Router` (WSL2 Ubuntu 26.04) |
 | Spec date | December 25, 2026 |
 | Spec type | Planning only, no prewritten code. Claude Code writes all code from this file |
@@ -1651,7 +1651,7 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 |---|---|---|
 | `abr.names` | `check_domain(text) -> str`, `Capability.parse(text)`, `Capability.covers(other) -> bool`, `Capability.shorter_names() -> Iterator[Capability]` (itself first, then one label less each time), `NameSyntaxError` | 1 |
 | `abr.wire.buffer` | `Reader` (`take`, `u8`, `u16`, `u64`, `lp8`, `rest`, `done`), `lp8(bytes) -> bytes` | 1 |
-| `abr.crypto.keys` | `new_key()`, `load_private(path)`, `key_id(public) -> bytes`, `KeyStore.domain_key(domain, key_id)`, `KeyStore.anchor(namespace, key_id)` | 1 |
+| `abr.crypto.keys` | `new_key()`, `save_private(path, key)`, `load_private(path)`, `key_id(public) -> bytes`, `KeyStore.domain_key(domain, key_id)`, `KeyStore.anchor(namespace, key_id)`. The last two return the key, or the `Reason` why there is none | 1 |
 | `abr.crypto.grant` | `Grant`, `issue(private, Grant) -> bytes`, `parse(blob) -> Grant`, `check(blob, capability, origin, keys, now) -> Reason or None` | 1 |
 | `abr.pki` | `create_ca(path)`, `issue_leaf(ca, name, path)`, `server_context(...)`, `client_context(...)`, `peer_name(ssl_object) -> str or None` | 1 |
 | `abr.wire.messages` | `Open`, `Origin`, `Hop`, `Route`, `Update`, `Notification`, `Keepalive` | 2 |
@@ -1659,7 +1659,7 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.crypto.path` | `extend(private, route, me, direction, target) -> Route`, `check(route, me, keys) -> (Reason, domain) or None`, `is_valley_free(path) -> bool` | 2 |
 | `abr.session.fsm` | `SessionFsm(config, clock)` with `connected()`, `received(message)`, `closed(why)`, `tick()`, `shut()`, `deadline() -> float or None`. The first five return a list of actions: `Send`, `Close`, `Reset`, `SessionUp`, `SessionDown`, `Deliver` | 3 |
 | `abr.session.manager` | `SessionManager(config, core, events)` with `run()`, `shut(domain)`, `open(domain)`. The only module that opens ABRP sockets | 3 |
-| `abr.core.reasons` | `Reason`, the 20 codes of 3.13 as an enum | 5 |
+| `abr.core.reasons` | `Reason`, the 20 codes of 3.13 as an enum | 1 |
 | `abr.core.checks` | `judge(route, neighbor, context) -> Reason or None` | 5 |
 | `abr.core.rib` | `RoutingCore(config, keys, clock, events)`, see below | 5 |
 | `abr.dataplane.forward` | `Forwarder.handle(request, side) -> response`, side is `lan` or `wan` | 6 |
