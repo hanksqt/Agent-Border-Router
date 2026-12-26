@@ -24,10 +24,14 @@ CARD = {
 
 
 class Gateway:
-    """gw.noc.example. `answer` gets each message and says what comes back, or raises."""
+    """gw.noc.example. `answer` gets each message and says what comes back, or raises.
 
-    def __init__(self, answer):
+    `tasks` is what a question for the tasks of a context brings.
+    """
+
+    def __init__(self, answer, tasks=None):
         self.answer, self.cards, self.messages = answer, 0, []
+        self.tasks, self.questions, self.paths = tasks, [], set()
         where = httpx.MockTransport(self._handle)
         self.http = httpx.AsyncClient(transport=where, base_url=GATEWAY)
 
@@ -36,13 +40,23 @@ class Gateway:
             self.cards += 1
             return httpx.Response(200, json=CARD)
         asked = json.loads(await request.aread())
-        self.messages.append(message := asked["params"]["message"])
-        answer = await self.answer(message)
+        self.paths.add(request.url.path)
+        if asked["method"] == "ListTasks":
+            self.questions.append(asked["params"]["contextId"])
+            answer = self.tasks
+        else:
+            self.messages.append(message := asked["params"]["message"])
+            answer = await self.answer(message)
         return httpx.Response(200, json={"jsonrpc": "2.0", "id": asked["id"]} | answer)
 
-    async def load(self, **plan):
+    async def load(self, *, straight=False, **plan):
+        async def soon(seconds):
+            """Nobody waits 15 s in a test."""
+            await asyncio.sleep(0.3)
+
         lines = []
-        await load(NocClient(self.http), APPLY, Plan(**plan), lines.append)
+        noc = NocClient(self.http, sleep=soon, straight=straight)
+        await load(noc, APPLY, Plan(**plan), lines.append)
         return lines
 
 
@@ -186,6 +200,59 @@ async def test_no_second_message_if_the_first_one_failed(error):
     assert (line["error"], len(gateway.messages)) == (error, 1)
 
 
+def listed(*states):
+    """The answer to ListTasks."""
+    return {"result": {"tasks": [task("t-1", "c-1", state) for state in states]}}
+
+
+@pytest.mark.parametrize(
+    ("tasks", "settled"),
+    [
+        (listed("TASK_STATE_COMPLETED"), "TASK_STATE_COMPLETED"),
+        (listed("TASK_STATE_FAILED"), "TASK_STATE_FAILED"),
+        (listed("TASK_STATE_CANCELED"), "TASK_STATE_CANCELED"),
+        (listed("TASK_STATE_REJECTED"), "TASK_STATE_REJECTED"),
+        (listed("TASK_STATE_WORKING"), None),  # that is no answer yet
+        (listed("TASK_STATE_INPUT_REQUIRED"), None),
+        (listed(), "never done"),
+        (jsonrpc_error(1, Code.TASK_OWNER_UNREACHABLE), None),
+    ],
+)
+async def test_the_client_asks_what_became_of_a_request(tasks, settled):
+    async def answer(message):
+        return jsonrpc_error(1, Code.OUTCOME_UNKNOWN)
+
+    gateway = Gateway(answer, tasks)
+    [line] = await gateway.load(rate=10, seconds=0.1, work=0, ask=True)
+    assert (line["error"], line["settled"]) == ("OUTCOME_UNKNOWN", settled)
+    assert set(gateway.questions) == {line["context"]}
+    assert line["seconds"] < 0.3  # until the outcome was unknown, not until the answer
+
+
+@pytest.mark.parametrize(
+    ("ask", "answer"),
+    [(False, Code.OUTCOME_UNKNOWN), (True, Code.NO_ROUTE), (True, None)],
+)
+async def test_nobody_asks_without_need(ask, answer):
+    async def say(message):
+        return jsonrpc_error(1, answer) if answer else done(message)
+
+    gateway = Gateway(say, listed())
+    [line] = await gateway.load(rate=10, seconds=0.1, work=0, ask=ask)
+    assert (gateway.questions, "settled" in line) == ([], False)
+
+
+async def test_straight_to_an_agent():
+    """There is no /cap, and its card names an address that nobody has a certificate for."""
+
+    async def answer(message):
+        return done(message)
+
+    gateway = Gateway(answer)
+    [line] = await gateway.load(rate=10, seconds=0.1, work=0, straight=True)
+    assert (line["by"], gateway.cards, gateway.paths) == ("agent-east", 0, {"/"})
+
+
 async def test_a_clock_that_jumps_makes_messages_look_late(monkeypatch):
     """Whoever reads the lines has to notice, because all other times of a run are wrong too."""
 
@@ -213,6 +280,24 @@ def test_the_command(monkeypatch):
     lines = [json.loads(line) for line in ran.stdout.splitlines()]
     assert [line["by"] for line in lines] == ["agent-east"] * 4
     assert text(gateway.messages[0]) == "work=0.03"
+    assert gateway.paths == {f"/cap/{APPLY}"}
+
+
+def test_the_command_with_everything(monkeypatch):
+    async def answer(message):
+        return jsonrpc_error(1, Code.OUTCOME_UNKNOWN)
+
+    async def no_wait(self, name, context):
+        return []
+
+    gateway = Gateway(answer)
+    monkeypatch.setattr("abr.noc.client.to_gateway", lambda file: gateway.http)
+    monkeypatch.setattr(NocClient, "ask", no_wait)
+    argv = ["noc", "load", str(APPLY), "--rate", "10", "--seconds", "0.1", "--ask", "--straight"]
+    ran = CliRunner().invoke(app, argv)
+    assert (ran.exit_code, ran.stderr) == (0, "")
+    [line] = [json.loads(line) for line in ran.stdout.splitlines()]
+    assert (line["settled"], gateway.paths) == ("never done", {"/"})
 
 
 def test_without_a_route_the_command_sends_nothing(monkeypatch):

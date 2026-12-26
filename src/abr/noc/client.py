@@ -13,7 +13,16 @@ import httpx
 from a2a.client import A2AClientError, Client, ClientCallContext, create_client
 from a2a.client import ClientConfig as SdkConfig
 from a2a.helpers import new_text_message
-from a2a.types import ListTasksRequest, Message, Role, SendMessageRequest, StreamResponse, Task
+from a2a.types import (
+    AgentCard,
+    AgentInterface,
+    ListTasksRequest,
+    Message,
+    Role,
+    SendMessageRequest,
+    StreamResponse,
+    Task,
+)
 
 from abr.config import ClientConfig, load
 from abr.dataplane.errors import Code
@@ -79,15 +88,22 @@ class NocClient:
         http: httpx.AsyncClient,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        *,
+        straight: bool = False,  # there is an agent and no gateway at the other end
     ) -> None:
         self.http = http
         self._clock = clock
         self._sleep = sleep
+        self._straight = straight
 
     async def connect(self, name: Capability) -> Client:
         """The SDK's client for whoever offers this now."""
-        url = f"{str(self.http.base_url).rstrip('/')}/cap/{name}"
-        return await create_client(url, SdkConfig(httpx_client=self.http, streaming=False))
+        url = str(self.http.base_url).rstrip("/")
+        config = SdkConfig(httpx_client=self.http, streaming=False)
+        if self._straight:  # the card of an agent has an address that is in no certificate
+            here = AgentInterface(url=url, protocol_binding="JSONRPC", protocol_version="1.0")
+            return await create_client(AgentCard(supported_interfaces=[here]), config)
+        return await create_client(f"{url}/cap/{name}", config)
 
     async def send(self, name: Capability, text: str, context: str) -> StreamResponse:
         """One message, and the answer to it. Errors are those of `deliver`."""

@@ -1414,7 +1414,7 @@ One YAML file, `/etc/abr/gateway.yaml`, checked with pydantic. Unknown keys are 
 | `event_log` | standard output | File for the event log |
 | `lab` | none | Switches of 4.16. Refused unless the environment variable `ABR_LAB=1` is set. Only a gateway with this section loads `abr.lab.baselines` and, through it, `abr.lab.attacks` |
 
-Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name that may ask, all others get HTTP 403), `address`, `port` (9443), `tls` as above, `executions`, the file for the execution log, and `tasks`, the file that keeps its tasks (Section 3.20). Clients read `/etc/abr/client.yaml`: `gateway` (its name), `port` (8443), `tls`, and `address`, which replaces the lookup of the name. In Containerlab the event log is `/var/log/abr/events.jsonl`.
+Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name that may ask, all others get HTTP 403), `address`, `port` (9443), `tls` as above, `executions`, the file for the execution log, and `tasks`, the file that keeps its tasks (Section 3.20). Clients read `/etc/abr/client.yaml`: `gateway` (its name), `port` (8443), `tls`, and `address`, which replaces the lookup of the name. A gateway with an agent has such a file too, `/etc/abr/straight.yaml`, with the agent in place of the gateway. It is there for C2, because an agent talks to nobody else. In Containerlab the event log is `/var/log/abr/events.jsonl`.
 
 ### 4.12 Command line and admin API
 
@@ -1440,7 +1440,7 @@ Agents read `/etc/abr/agent.yaml`: `name`, `gateway` (the only certificate name 
 | `abr switch [NAME=VALUE]...` | Changes lab switches (4.16) until the next `abr reload`, as in `abr switch mode=off leak_check=false`. Without a value it shows them |
 | `abr attack KIND`, `abr attack stop` | Section 4.16, only with `ABR_LAB=1` |
 | `abr noc send CAPABILITY TEXT`, `abr noc ticket TEXT` | The client side: one request, a ticket. Every request gets its own context id, which is printed first. Exit code 1 means that it was not done, and 3 that nobody can say |
-| `abr noc load CAPABILITY` | Requests at fixed times: `--rate` 20 per second, `--seconds` 12, `--work` 0.02 seconds each. With `--pause S` every task gets a second message S seconds after the first. Prints a line of `requests.jsonl` (4.13) for each message when its outcome is known |
+| `abr noc load CAPABILITY` | Requests at fixed times: `--rate` 20 per second, `--seconds` 12, `--work` 0.02 seconds each. With `--pause S` every task gets a second message S seconds after the first. With `--ask` the client finds out what became of every request with an unknown outcome (3.20). `--straight` is for a file like `straight.yaml`: the requests go to an agent, without a gateway and without its card. Prints a line of `requests.jsonl` (4.13) for each message when its outcome is known |
 | `abr noc ask CAPABILITY CONTEXT` | What happened to a request with an unknown outcome (the steps in 3.20). Exit code 3 means that nobody can say yet |
 
 Expected look of the most used output:
@@ -1490,7 +1490,7 @@ A scenario run writes `runs/<UTC time>-<backend>-<scenario>-<n>/`:
 | File | Content |
 |---|---|
 | `run.json` | The name of its folder, scenario, backend, parameters, commit, machine facts, `start`, `t0`, `healed`, all metrics of 7.6, the limits that applied, and `problems`: why this run does not count |
-| `requests.jsonl` | One line per message: `planned` and `sent` (when), `seconds` (how long), `message`, `context` and `task` (ids), `by` (who did it), `error` and `why`. `error` is a name from 3.20, or what httpx or the SDK calls it |
+| `requests.jsonl` | One line per message: `planned` and `sent` (when), `seconds` (how long), `message`, `context` and `task` (ids), `by` (who did it), `error` and `why`. `error` is a name from 3.20, or what httpx or the SDK calls it. With `--ask` also `settled`: the state of the task, `never done`, or null if nobody could say |
 | `events.jsonl` | The logs of all gateways, merged by time |
 | `executions.jsonl` | One line per message id that an agent worked on, written by the agents |
 
@@ -1717,8 +1717,8 @@ These names and signatures are decided, so phases fit together. Bodies are up to
 | `abr.ask` | `ask(socket, method, path, **body) -> dict`: one question to that API. As a program it does the same inside a container | 7 |
 | `abr.jsonl` | `write(file, entries)`, `read(file)`: files with one JSON value per line that a crash in the middle of a line does not harm | 6 |
 | `abr.agent.server` | `LabAgent(config)` with `run()` and `stop()`: the lab agent on the A2A SDK. Writes every message id it handled to a file, and keeps its tasks in another one | 6 |
-| `abr.noc.client` | `NocClient(http, clock, sleep)` with `connect(capability)`, `send(capability, text, context)`, `deliver(client, message)` and `ask(capability, context)`, `error_name(error)`, and `to_gateway(file)`, the name mapping transport of 4.10 | 6 |
-| `abr.noc.load` | `load(noc, capability, Plan(rate, seconds, work, pause), write)` with fixed send times (Section 7.6) | 7 |
+| `abr.noc.client` | `NocClient(http, clock, sleep, straight=False)` with `connect(capability)`, `send(capability, text, context)`, `deliver(client, message)` and `ask(capability, context)`, `error_name(error)`, and `to_gateway(file)`, the name mapping transport of 4.10 | 6 |
+| `abr.noc.load` | `load(noc, capability, Plan(rate, seconds, work, pause, ask), write)` with fixed send times (Section 7.6) | 7 |
 | `abr.discovery` | `Discovery(neighbors, dns, source, events)` with `find(domain) -> Endpoints(session, data, ttl)` before every dial, `data(domain)` for requests, and `watch(domain)`, which asks again when an answer gets old | 7 |
 | `abr.lab.gen` | Reads `lab/lab.yaml`, writes everything under `run/` | 7 |
 | `abr.lab.backend` | `Backend(file, run)`, what both labs can do: `up() -> seconds`, `down()`, `stop()` (all roles, not the containers), `start(role)`, `signal(role, number)`, `states()`, `missing() -> what is wrong`, `fault(id) -> t0`, `heal() -> seconds`, `admin(domain, method, path, **body)`, `noc(*argv) -> command line`, `collect(folder, start)`. A role has the name of its node. `LocalBackend` | 7 |

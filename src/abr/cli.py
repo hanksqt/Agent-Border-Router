@@ -394,6 +394,12 @@ def noc_load(
     pause: Annotated[
         float | None, typer.Option(help="Send a second message into each task, this much later.")
     ] = None,
+    ask: Annotated[
+        bool, typer.Option("--ask", help="Find out what became of a request without an answer.")
+    ] = False,
+    straight: Annotated[
+        bool, typer.Option("--straight", help="The configuration leads to an agent, not a gateway.")
+    ] = False,
     config: ClientFile = CLIENT_FILE,
 ) -> None:
     """Send requests at fixed times. Prints one line of JSON for each, when its outcome is known."""
@@ -409,9 +415,9 @@ def noc_load(
         name, http, plan = (
             Capability.parse(capability),
             to_gateway(config),
-            Plan(rate, seconds, work, pause),
+            Plan(rate, seconds, work, pause, ask),
         )
-        _closing(http, load(NocClient(http), name, plan, write))
+        _closing(http, load(NocClient(http, straight=straight), name, plan, write))
 
 
 def _closing[T](http: AsyncClient, question: Awaitable[T]) -> T:

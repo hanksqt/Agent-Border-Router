@@ -12,10 +12,17 @@ from a2a.helpers import get_artifact_text, new_text_message
 from a2a.types import Role, StreamResponse, TaskState
 from a2a.utils.errors import A2AError
 
+from abr.dataplane.errors import Code
 from abr.names import Capability
 from abr.noc.client import NocClient, OutcomeUnknown, error_name, new_context
 
 FINE = TaskState.TASK_STATE_COMPLETED, TaskState.TASK_STATE_INPUT_REQUIRED
+FINAL = (
+    TaskState.TASK_STATE_COMPLETED,
+    TaskState.TASK_STATE_FAILED,
+    TaskState.TASK_STATE_CANCELED,
+    TaskState.TASK_STATE_REJECTED,
+)
 
 
 class Plan(NamedTuple):
@@ -23,6 +30,7 @@ class Plan(NamedTuple):
     seconds: float
     work: float  # how long the agent works on each, in seconds
     pause: float | None = None  # with it, each task gets a second message this much later
+    ask: bool = False  # what became of every request with an unknown outcome
 
 
 async def load(
@@ -47,7 +55,10 @@ async def load(
             outcome = {"task": task, "by": None, "error": error_name(error), "why": str(error)}
         else:
             outcome = _outcome(answer)
-        write(line | {"seconds": round(now() - sent, 4), "context": context} | outcome)
+        line |= {"seconds": round(now() - sent, 4), "context": context}
+        if plan.ask and outcome["error"] == Code.OUTCOME_UNKNOWN.name:
+            line["settled"] = await _settled(noc, name, context)
+        write(line | outcome)
         return outcome["task"] if outcome["error"] is None else None
 
     async def request(at: float) -> None:
@@ -62,6 +73,18 @@ async def load(
             at = number / plan.rate
             await asyncio.sleep(began + at - now())  # to prepare all of them now takes too long
             group.create_task(request(at))
+
+
+async def _settled(noc: NocClient, name: Capability, context: str) -> str | None:
+    """What became of the only message with this context. None if nobody can say that yet."""
+    try:
+        tasks = await noc.ask(name, context)
+    except A2AError:
+        return None
+    if not tasks:
+        return "never done"
+    state = tasks[0].status.state
+    return TaskState.Name(state) if state in FINAL else None
 
 
 def _outcome(answer: StreamResponse) -> dict[str, str | None]:

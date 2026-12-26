@@ -90,6 +90,7 @@ Section numbers point to `PROJECT_SPEC.md`.
 | D77 | The directory of B2 is the switch `providers` | A file that gw-noc reads, as Phase 10 had it | A file would need a place in both labs and a way back after an interrupted run. The switch has both. What is measured is the age of the copy that the gateway keeps, and that is the same |
 | D78 | Without ABRP a transit uses a fixed table: a neighbor directly, everybody else through the own provider | Let it ask its own list too | gw-noc has chosen west, and hub's list could say something else. The table is what a proxy with a default route does, and a gateway cannot help with what it knows from ABRP |
 | D79 | In the lab every neighbor may announce 2,000 routes | 1,000 names in total, or two agents with 500 each | C1 is about 1,000 names on top of a lab that works. The normal limit is 1,000, so hub would end the session with 6/1. The default outside the lab stays |
+| D80 | For the time without any gateway (C2) gw-east itself asks its agent, with its own certificate | Let the agent answer noc-ops too | An agent answers one name, its gateway. A second way in, only to measure something, would weaken the rule for the whole lab. What is missing in this number is the network between two domains, and on one computer that is little |
 
 ## Measured in Phase 8
 

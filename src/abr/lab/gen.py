@@ -242,6 +242,7 @@ def generate(file: Path, run: Path) -> LabData:
             _yaml(at_gateway / "gateway.yaml", _gateway(lab, domain, site))
             if not clients:
                 _yaml(at_host / "agent.yaml", _agent(lab, domain, site))
+                _yaml(at_gateway / "straight.yaml", _straight(lab, domain, site))
             for kind, client in clients.items():
                 _yaml(at_host / f"{kind}.yaml", _client(lab, domain, site, client))
 
@@ -388,6 +389,16 @@ def _client(lab: LabData, domain: str, site: Site, name: str) -> dict[str, Any]:
         "address": site.lan,
         "port": lab.ports.lan,
         "tls": _tls(site.client / name),
+    }
+
+
+def _straight(lab: LabData, domain: str, site: Site) -> dict[str, Any]:
+    """From a gateway to its own agent. Nobody else may talk to that (C2)."""
+    return {
+        "gateway": f"agent.{domain}",
+        "address": site.host,
+        "port": lab.ports.agent,
+        "tls": _tls(site.gateway / "tls"),
     }
 
 

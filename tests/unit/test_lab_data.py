@@ -373,6 +373,21 @@ def test_the_two_clients_of_the_noc(made, tmp_path):
         assert (config.gateway, config.port) == ("gw.noc.example", 8443)
 
 
+def test_a_gateway_can_go_straight_to_its_own_agent(made):
+    """C2 compares that with the way through the gateways."""
+    process = load(made / "local/east/straight.yaml", ClientConfig)
+    assert (process.gateway, str(process.address), process.port) == (
+        "agent.east.example",
+        "127.20.1.10",
+        9443,
+    )
+    assert process.tls.certificate == made / "lab/nodes/gw-east/tls/cert.pem"
+    inside = yaml.safe_load((made / "lab/nodes/gw-east/straight.yaml").read_text())
+    assert (inside["address"], inside["port"]) == ("10.20.0.10", 9443)
+    assert inside["tls"]["certificate"] == "/etc/abr/tls/cert.pem"
+    assert len(list(made.glob("lab/nodes/*/straight.yaml"))) == 4  # noc has no agent
+
+
 # The zone for east in Section 4.9, record by record
 EAST_ZONE = {
     ("@", "SOA"): ["ns.lab.example. hostmaster.lab.example. 1 3600 600 86400 60"],
