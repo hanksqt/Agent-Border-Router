@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Downloads the outside tools of Section 5.3 into vendor/. Nothing is unpacked or used before
+# its SHA-256 (or its commit) matches the pin.
+# Usage: scripts/fetch-tools.sh coredns|tla|tck|all
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p vendor
+
+COREDNS_TGZ=coredns_1.15.0_linux_amd64.tgz
+COREDNS_URL=https://github.com/coredns/coredns/releases/download/v1.15.0/$COREDNS_TGZ
+COREDNS_SHA256=2495c5b8f3fab6d0a336c397f1227b75406d86e6ec7125744a29df9e936ab8cd
+TLA_URL=https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+TLA_SHA256=9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1
+TCK_URL=https://github.com/a2aproject/a2a-tck
+TCK_COMMIT=5e6f37c2d38eb3d7684686243c34d365c83df49b
+
+matches() { # file sha256
+  [ -f "$1" ] && echo "$2  $1" | sha256sum --check --status
+}
+
+download() { # url file sha256
+  if matches "vendor/$2" "$3"; then
+    echo "$2: already in vendor/, checksum matches"
+    return
+  fi
+  curl -fsSL --retry 3 -o "vendor/$2.part" "$1"
+  if ! matches "vendor/$2.part" "$3"; then
+    echo "$2: SHA-256 is $(sha256sum <"vendor/$2.part" | cut -d' ' -f1), expected $3" >&2
+    rm -f "vendor/$2.part"
+    exit 1
+  fi
+  mv "vendor/$2.part" "vendor/$2"
+  echo "$2: downloaded, checksum matches"
+}
+
+coredns() {
+  download "$COREDNS_URL" "$COREDNS_TGZ" "$COREDNS_SHA256"
+  if ! tar -xzOf "vendor/$COREDNS_TGZ" coredns | cmp -s - vendor/coredns; then
+    tar -xzf "vendor/$COREDNS_TGZ" -C vendor coredns
+    echo "coredns: unpacked"
+  fi
+}
+
+tla() {
+  download "$TLA_URL" tla2tools.jar "$TLA_SHA256"
+}
+
+tck() {
+  if [ ! -d vendor/a2a-tck/.git ]; then
+    git clone -q --no-checkout "$TCK_URL" vendor/a2a-tck
+  fi
+  if [ "$(git -C vendor/a2a-tck rev-parse HEAD)" = "$TCK_COMMIT" ] && [ -f vendor/a2a-tck/pyproject.toml ]; then
+    echo "a2a-tck: already at $TCK_COMMIT"
+    return
+  fi
+  git -C vendor/a2a-tck fetch -q origin "$TCK_COMMIT"
+  git -C vendor/a2a-tck checkout -q --detach "$TCK_COMMIT"
+  echo "a2a-tck: checked out $TCK_COMMIT"
+}
+
+case "${1:-}" in
+  coredns | tla | tck) "$1" ;;
+  all)
+    coredns
+    tla
+    tck
+    ;;
+  *)
+    echo "usage: $0 coredns|tla|tck|all" >&2
+    exit 64
+    ;;
+esac

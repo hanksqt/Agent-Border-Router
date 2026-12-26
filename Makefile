@@ -1,13 +1,19 @@
 UV ?= uv
 
 .DEFAULT_GOAL := help
-.PHONY: help setup lint test check-all
+.PHONY: help setup tools tools-coredns tools-tla tools-tck lint test check-all
 
 help: ## show this list
 	@grep -hE '^[a-zA-Z0-9%-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 18
 
 setup: ## install the pinned Python environment
 	$(UV) sync --locked
+
+tools: ## CoreDNS, TLA+ tools and the A2A kit into vendor/, checksums checked
+	scripts/fetch-tools.sh all
+
+tools-coredns tools-tla tools-tck: tools-%:
+	scripts/fetch-tools.sh $*
 
 lint: ## ruff check, ruff format check, mypy
 	$(UV) run ruff check
