@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from abr import ROOT, discovery, gateway, health, names, transport
+from abr.checks import p13
 from abr.config import Dns, GatewayConfig, Neighbor
 from abr.core import checks, rib
 from abr.core.reasons import Reason
@@ -146,6 +147,36 @@ def test_a_text_has_the_test_vectors(text):
         assert value in printed
     for message in VECTORS["messages"].values():
         assert message["hex"] in printed or message["sha256"] in printed
+
+
+MADE = " Created file build/draft/abrp.txt\n Created file build/draft/abrp.html\n"
+MISSING = "*** KRAMDOWN_OFFLINE: Inserting broken reference for reference.RFC.9688.xml"
+NOBODY = 'abrp.xml(0): Error: IDREF attribute target references an unknown ID "NOBODY", at None'
+
+
+@pytest.mark.parametrize(
+    ("code", "out", "err", "verdict"),
+    [
+        (0, MADE, "", (True, "text and HTML built, 0 errors")),
+        (0, MADE, MISSING, (False, MISSING)),
+        (0, MADE, "abrp.xml(15): Warning: too wide", (False, "abrp.xml(15): Warning: too wide")),
+        (2, "", NOBODY, (False, NOBODY)),
+        (
+            2,
+            "",
+            "make: *** [Makefile:9: draft] Error 1",
+            (False, "make: *** [Makefile:9: draft] Error 1"),
+        ),
+    ],
+)
+def test_a_draft_with_a_broken_reference_is_not_built(monkeypatch, code, out, err, verdict):
+    """What kramdown-rfc 1.7.31 and xml2rfc 3.35.0 print. Only one of them has an exit code."""
+
+    def run(argv, **options):
+        return subprocess.CompletedProcess(argv, code, out, err)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert p13.draft() == verdict
 
 
 # All pages

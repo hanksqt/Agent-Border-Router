@@ -4,6 +4,7 @@ import ast
 import re
 import subprocess
 import tomllib
+from ipaddress import ip_address
 from pathlib import Path, PurePath
 
 import pytest
@@ -54,6 +55,22 @@ def test_no_tracked_file_contains_a_private_key_or_an_api_key():
         if (ROOT / p).is_file() and SECRETS.search((ROOT / p).read_bytes())
     ]
     assert found == []
+
+
+ADDRESS = re.compile(r"(?<![\w.-])\d{1,3}(?:\.\d{1,3}){3}(?![\w-]|\.\d)")
+
+
+def test_no_tracked_file_names_a_real_address():
+    """Only private ones, loopback and those for documentation. 3.0.5.0 is a version of WSL."""
+    assert ip_address(*ADDRESS.findall("ask 8.8.8" + ".8.")).is_global
+    found = {
+        (str(path), address)
+        for path in tracked()
+        if (ROOT / path).is_file()
+        for address in ADDRESS.findall((ROOT / path).read_text(errors="ignore"))
+        if address != "3.0.5.0" and ip_address(address).is_global
+    }
+    assert found == set()
 
 
 PURE = [*(ROOT / "src/abr/core").glob("*.py"), ROOT / "src/abr/session/fsm.py"]

@@ -90,5 +90,5 @@ clean: ## remove build/, run/local/ and TLC's files, never .secrets/ or runs/
 check-p%: ## acceptance check of one phase, for example make check-p0
 	@$(UV) run python -m abr.checks p$*
 
-check-all: ## every phase check built so far
+check-all: ## the check of Phase 13, whose last line is all other phases
 	@$(UV) run python -m abr.checks all

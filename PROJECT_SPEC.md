@@ -1839,7 +1839,7 @@ All checked on December 25, 2026. Do not upgrade anything while building. If a p
 | `report` | `abr lab report`: writes `REPORT.md`, its chart and the results in the README from `runs/` |
 | `draft` | Builds the Internet-Draft into `build/draft/`, with the reference files in `draft/.refcache/` and without the Internet |
 | `check-p%` | `uv run python -m abr.checks p$*` |
-| `check-all` | Every phase check built so far |
+| `check-all` | The same as `check-p13`, because its last line is all phases before it |
 | `clean` | Stops the local lab and removes `build/`, `run/local/` and TLC's files. Never touches `.secrets/` or `runs/` |
 
 ## 6. Build phases
@@ -2382,7 +2382,7 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
 
 1. **Goal:** somebody understands the project in two minutes and can run it in twenty.
 2. **Depends on:** everything before. If you cut something, say so in the README. **Read first:** Sections 1.3, 1.4, 1.12, 3, 8.2 to 8.5.
-3. **Files:** `draft/draft-shih-agent-border-routing-00.md`, `draft/.refcache/`, `README.md`, `docs/{protocol,runbook,demo,interop}.md`, `CHANGELOG.md`, `src/abr/checks/p13.py`.
+3. **Files:** `draft/draft-shih-agent-border-routing-00.md`, `draft/.refcache/`, `README.md`, `docs/{protocol,runbook,demo,interop}.md`, `CHANGELOG.md`, `src/abr/checks/p13.py`, `tests/unit/test_documents.py`, the target `draft` and its job in CI.
 4. **Steps:**
    1. Bring Section 3 and the code together. Whatever changed while building goes into `docs/protocol.md`.
    2. The draft in kramdown-rfc from `docs/protocol.md`: category experimental, submission type independent. Leave out the lab. Add an "Implementation Status" section (RFC 7942) that names this repo.
@@ -2397,7 +2397,8 @@ Together about 15.5 part time days. These are estimates, not promises. If time r
    3. TLS 1.3 is RFC 9846 now. Many examples still cite RFC 8446.
    4. The e-mail address in the draft's author block becomes public. Ask Hank which one to use, or leave it out.
    5. `plain_lan`, key logs and the attack tool must not appear in the quick start.
-6. **Check:** `make check-p13`
+   6. `kramdown-rfc` ends with 0 even if it cannot find a reference. It only prints a line with stars, so the check has to read the output.
+6. **Check:** `make check-p13`. Its last line runs all other phases, so it is also `make check-all`.
    ```
    PASS draft.build: text and HTML built, 0 errors
    PASS draft.numbers: all codes, sizes and limits in the draft equal those in the code

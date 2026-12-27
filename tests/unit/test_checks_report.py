@@ -7,6 +7,7 @@ import pytest
 
 from abr import LabNotReady
 from abr.checks import __main__ as command
+from abr.checks import p13
 from abr.checks.report import run_checks
 
 
@@ -63,11 +64,20 @@ def test_a_check_always_prints_exactly_one_line(detail, capsys):
     assert len(out) == 2
 
 
+def test_all_is_the_last_phase(monkeypatch, capsys):
+    monkeypatch.setattr(p13, "CHECKS", [("a", lambda: (True, "x"))])
+    assert command.main(["all"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["PASS a: x", "check-p13: PASS (1/1)"]
+
+
 @pytest.mark.parametrize(
-    ("codes", "worst"),
-    [((0, 0, 0), 0), ((0, 1, 0), 1), ((1, 2, 0), 2), ((0, -9, 0), 9)],  # -9: it was killed
+    ("codes", "verdict"),
+    [
+        ([0] * 13, (True, "p0 to p12 pass")),
+        ([0, 1, *[0] * 10, -9], (False, "p1 p12 failed")),  # -9: it was killed
+    ],
 )
-def test_all_gives_every_phase_a_process_of_its_own(monkeypatch, codes, worst):
+def test_which_gives_every_other_phase_a_process_of_its_own(monkeypatch, codes, verdict):
     """So a lab that one phase has started is gone before the next one looks."""
     started, left = [], list(codes)
 
@@ -75,7 +85,6 @@ def test_all_gives_every_phase_a_process_of_its_own(monkeypatch, codes, worst):
         started.append(argv)
         return subprocess.CompletedProcess(argv, left.pop(0))
 
-    monkeypatch.setattr(command, "phases", lambda: ["p1", "p2", "p10"])
     monkeypatch.setattr(subprocess, "run", run)
-    assert command.main(["all"]) == worst
-    assert started == [[sys.executable, "-m", "abr.checks", name] for name in ("p1", "p2", "p10")]
+    assert p13.earlier() == verdict
+    assert started == [[sys.executable, "-m", "abr.checks", f"p{n}"] for n in range(13)]
