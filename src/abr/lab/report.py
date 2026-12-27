@@ -478,7 +478,18 @@ SVG = """\
 aria-labelledby="title" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" \
 font-size="12" fill="#666666">
 <title id="title">{summary}</title>
-<rect width="780" height="372" fill="#ffffff"/>
+<style>
+@media (prefers-color-scheme: dark) {{
+[fill="#666666"] {{ fill: #9198a1 }}
+[fill="#191919"] {{ fill: #e6edf3 }}
+[fill="#ffffff"] {{ fill: #0d1117 }}
+[stroke="#ffffff"] {{ stroke: #0d1117 }}
+[stroke="#d0d7de"] {{ stroke: #30363d }}
+[stroke="#e7e7e7"] {{ stroke: #21262d }}
+[stroke="#c2c2c2"] {{ stroke: #6e7681 }}
+}}
+</style>
+<rect x="0.5" y="0.5" width="779" height="371" rx="10" fill="#ffffff" stroke="#d0d7de"/>
 <text x="56" y="28" font-size="16" font-weight="600" fill="#191919">Failed requests after the \
 agent of a partner dies</text>
 <text x="56" y="48">{rate} requests per second, and the agent dies at 0 s. Medians, shaded from \

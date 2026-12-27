@@ -279,7 +279,7 @@ def test_too_few_runs_make_no_report(place):
 
 def test_no_name_is_left_in_the_texts(place):
     for text in files(place).values():
-        assert "{" not in text and "}" not in text
+        assert not re.search(r"\{\w*[}:]|\{\w+\.", text)  # the braces of CSS have spaces inside
         assert "None" not in text and "nan" not in text and "inf" not in text
 
 
@@ -395,6 +395,15 @@ def test_the_chart(place):
     assert directory[-1][1] == pytest.approx(320 - 12 / 838 * 244, abs=0.1)
     # 1.2 s after the fault is between the points for 1.0 and 1.5 s
     assert [y for _, y in directory][:9] == [320] * 9 and directory[9][1] < 320
+
+
+def test_the_chart_has_another_color_for_everything_but_the_lines_in_the_dark_theme(place):
+    run(place, "B1", 1, metrics={"failed": 838}, failed=[1.2] * 838)
+    light, dark = files(place)[CHART].split("@media (prefers-color-scheme: dark)")
+    rules, drawn = dark.split("</style>")
+    colors = set(re.findall(r'="(#[0-9a-f]{6})"', light + drawn))
+    lines = set(re.findall(r'<polyline [^>]*stroke="(#[0-9a-f]{6})"', drawn))
+    assert colors - lines == set(re.findall(r'="(#[0-9a-f]{6})"', rules))
 
 
 def test_the_worst_run_fits_into_the_chart(place):
