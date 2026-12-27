@@ -19,6 +19,8 @@ make setup tools
 make image
 ```
 
+containerlab has to work without sudo, and for that you have to be in the group `clab_admins`.
+
 Then:
 
 ```
