@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 302" width="860" height="302" role="img" aria-labelledby="title" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+<title id="title">The lab: five companies, each with a gateway and an agent or a client, connected through the router inet, and a DNS server</title>
+<style>
+.bg{fill:#fff;stroke:#d0d7de}.dom{fill:#f6f8fa;stroke:#d0d7de}.gw{fill:#0969da}.node{fill:#fff;stroke:#8c959f}
+.bad{fill:#cf222e}.t{fill:#1f2328}.m{fill:#59636e}.w{fill:#fff}.b{font-weight:600}
+.ctl{stroke:#0969da;fill:none;stroke-width:2}.dat{stroke:#1a7f37;fill:none;stroke-width:2}.net{stroke:#8c959f;fill:none;stroke-width:1.5}
+.lat{stroke:#8250df;fill:none;stroke-width:2;stroke-dasharray:6 4}.fc{fill:#0969da}.fd{fill:#1a7f37}.fl{fill:#8250df}
+@media (prefers-color-scheme:dark){.bg{fill:#0d1117;stroke:#30363d}.dom{fill:#161b22;stroke:#30363d}.gw{fill:#1f6feb}.node{fill:#21262d;stroke:#6e7681}
+.bad{fill:#da3633}.t{fill:#e6edf3}.m{fill:#9198a1}.ctl{stroke:#58a6ff}.dat{stroke:#3fb950}.net{stroke:#6e7681}.lat{stroke:#bc8cff}.fc{fill:#58a6ff}.fd{fill:#3fb950}.fl{fill:#bc8cff}}
+</style>
+<rect x=".5" y=".5" width="859" height="301" rx="10" class="bg"/>
+<rect x="24" y="24" width="812" height="40" rx="6" class="node"/><text x="430.0" y="48.5" class="t" text-anchor="middle" font-size="13">inet: the router between the companies</text>
+<path d="M85 64V104" class="net"/>
+<rect x="24" y="104" width="122" height="174" rx="10" class="dom"/><text x="85.0" y="128" class="t b" text-anchor="middle" font-size="13">noc.example</text>
+<path d="M85 184V220" class="net"/>
+<rect x="35" y="144" width="100" height="40" rx="6" class="gw"/><text x="85.0" y="168.5" class="w b" text-anchor="middle" font-size="13">gw-noc</text>
+<rect x="35" y="220" width="100" height="40" rx="6" class="node"/><text x="85.0" y="244.5" class="t" text-anchor="middle" font-size="13">noc-ops</text>
+<path d="M223 64V104" class="net"/>
+<rect x="162" y="104" width="122" height="174" rx="10" class="dom"/><text x="223.0" y="128" class="t b" text-anchor="middle" font-size="13">east.example</text>
+<path d="M223 184V220" class="net"/>
+<rect x="173" y="144" width="100" height="40" rx="6" class="gw"/><text x="223.0" y="168.5" class="w b" text-anchor="middle" font-size="13">gw-east</text>
+<rect x="173" y="220" width="100" height="40" rx="6" class="node"/><text x="223.0" y="244.5" class="t" text-anchor="middle" font-size="13">agent-east</text>
+<path d="M361 64V104" class="net"/>
+<rect x="300" y="104" width="122" height="174" rx="10" class="dom"/><text x="361.0" y="128" class="t b" text-anchor="middle" font-size="13">west.example</text>
+<path d="M361 184V220" class="net"/>
+<rect x="311" y="144" width="100" height="40" rx="6" class="gw"/><text x="361.0" y="168.5" class="w b" text-anchor="middle" font-size="13">gw-west</text>
+<rect x="311" y="220" width="100" height="40" rx="6" class="node"/><text x="361.0" y="244.5" class="t" text-anchor="middle" font-size="13">agent-west</text>
+<path d="M499 64V104" class="net"/>
+<rect x="438" y="104" width="122" height="174" rx="10" class="dom"/><text x="499.0" y="128" class="t b" text-anchor="middle" font-size="13">hub.example</text>
+<path d="M499 184V220" class="net"/>
+<rect x="449" y="144" width="100" height="40" rx="6" class="gw"/><text x="499.0" y="168.5" class="w b" text-anchor="middle" font-size="13">gw-hub</text>
+<rect x="449" y="220" width="100" height="40" rx="6" class="node"/><text x="499.0" y="244.5" class="t" text-anchor="middle" font-size="13">agent-hub</text>
+<path d="M637 64V104" class="net"/>
+<rect x="576" y="104" width="122" height="174" rx="10" class="dom"/><text x="637.0" y="128" class="t b" text-anchor="middle" font-size="13">rogue.example</text>
+<path d="M637 184V220" class="net"/>
+<rect x="587" y="144" width="100" height="40" rx="6" class="bad"/><text x="637.0" y="168.5" class="w b" text-anchor="middle" font-size="13">gw-rogue</text>
+<rect x="587" y="220" width="100" height="40" rx="6" class="node"/><text x="637.0" y="244.5" class="t" text-anchor="middle" font-size="13">agent-rogue</text>
+<path d="M775 64V144" class="net"/>
+<rect x="725" y="144" width="100" height="40" rx="6" class="node"/><text x="775.0" y="168.5" class="t" text-anchor="middle" font-size="13">dns</text>
+</svg>

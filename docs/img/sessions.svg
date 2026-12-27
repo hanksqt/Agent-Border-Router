@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 254" width="860" height="254" role="img" aria-labelledby="title" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+<title id="title">The ABRP sessions: hub.example is the provider of rogue, noc, east and west. noc is a lateral peer of rogue and of east</title>
+<style>
+.bg{fill:#fff;stroke:#d0d7de}.dom{fill:#f6f8fa;stroke:#d0d7de}.gw{fill:#0969da}.node{fill:#fff;stroke:#8c959f}
+.bad{fill:#cf222e}.t{fill:#1f2328}.m{fill:#59636e}.w{fill:#fff}.b{font-weight:600}
+.ctl{stroke:#0969da;fill:none;stroke-width:2}.dat{stroke:#1a7f37;fill:none;stroke-width:2}.net{stroke:#8c959f;fill:none;stroke-width:1.5}
+.lat{stroke:#8250df;fill:none;stroke-width:2;stroke-dasharray:6 4}.fc{fill:#0969da}.fd{fill:#1a7f37}.fl{fill:#8250df}
+@media (prefers-color-scheme:dark){.bg{fill:#0d1117;stroke:#30363d}.dom{fill:#161b22;stroke:#30363d}.gw{fill:#1f6feb}.node{fill:#21262d;stroke:#6e7681}
+.bad{fill:#da3633}.t{fill:#e6edf3}.m{fill:#9198a1}.ctl{stroke:#58a6ff}.dat{stroke:#3fb950}.net{stroke:#6e7681}.lat{stroke:#bc8cff}.fc{fill:#58a6ff}.fd{fill:#3fb950}.fl{fill:#bc8cff}}
+</style>
+<rect x=".5" y=".5" width="859" height="253" rx="10" class="bg"/>
+<path d="M430 74V104H120V152" class="ctl"/>
+<path d="M430 74V104H327V152" class="ctl"/>
+<path d="M430 74V104H533V152" class="ctl"/>
+<path d="M430 74V104H740V152" class="ctl"/>
+<path d="M430 74V104" class="ctl"/>
+<path d="M190 175H257" class="lat"/>
+<path d="M397 175H463" class="lat"/>
+<rect x="360" y="28" width="140" height="46" rx="6" class="gw"/><text x="430.0" y="55.5" class="w b" text-anchor="middle" font-size="13">hub.example</text>
+<rect x="50" y="152" width="140" height="46" rx="6" class="bad"/><text x="120.0" y="179.5" class="w b" text-anchor="middle" font-size="13">rogue.example</text>
+<rect x="257" y="152" width="140" height="46" rx="6" class="gw"/><text x="327.0" y="179.5" class="w b" text-anchor="middle" font-size="13">noc.example</text>
+<rect x="463" y="152" width="140" height="46" rx="6" class="gw"/><text x="533.0" y="179.5" class="w b" text-anchor="middle" font-size="13">east.example</text>
+<rect x="670" y="152" width="140" height="46" rx="6" class="gw"/><text x="740.0" y="179.5" class="w b" text-anchor="middle" font-size="13">west.example</text>
+<path d="M36 230H64" class="ctl"/>
+<text x="74" y="234.5" class="m" text-anchor="start" font-size="13">hub is the provider, the others are its customers</text>
+<path d="M436 230H464" class="lat"/>
+<text x="474" y="234.5" class="m" text-anchor="start" font-size="13">lateral peers</text>
+</svg>

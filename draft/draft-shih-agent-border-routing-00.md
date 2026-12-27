@@ -5,7 +5,7 @@ docname: draft-shih-agent-border-routing-00
 category: exp
 submissiontype: independent
 ipr: trust200902
-date: 2026-12-26
+date: 2026-12-27
 v: 3
 keyword:
  - AI agents

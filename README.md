@@ -1,10 +1,12 @@
 # Agent-Border-Router
 
+[![ci](https://github.com/hanksqt/Agent-Border-Router/actions/workflows/ci.yml/badge.svg)](https://github.com/hanksqt/Agent-Border-Router/actions/workflows/ci.yml)
+
 A border router for AI agents: it speaks ABRP, a small BGP style protocol, so requests move to another provider when an agent or a link dies, and hijacked, forged or leaked routes are refused.
 
 <!-- headline, written by make report -->
 
-- The agent of a partner dies: 0 of 240 requests fail, and after 0.20 s (0.19 to 0.20) another company answers.
+- The agent of a partner dies: 0 of 240 requests fail, and after 0.19 s (0.19 to 0.20) another company answers.
 - A partner claims a route that is not theirs: without checks they get 100 of 100 requests, and with signed grants 0.
 - A gateway dies while an agent works on changes: 10 of them run twice if everything is sent again, and 0 with ABRP.
 
@@ -22,10 +24,7 @@ Companies had the first two problems with IP prefixes long before there were age
 
 Every company runs a gateway. Gateways tell their neighbors which capabilities they can reach, and they pass [A2A 1.0](https://github.com/a2aproject/A2A) requests on along the best route. Clients and agents are ordinary A2A software and don't need to know about it.
 
-```
-control plane   gw-noc <=== ABRP, TCP 61179, TLS 1.3 ===> gw-hub <=== ABRP ===> gw-east
-data plane      client ---> gw-noc ------ HTTPS 8443 -----> gw-hub --------------> gw-east ---> agent
-```
+![A client in noc.example reaches an agent in east.example through the gateways of noc, hub and east](docs/img/how-it-works.svg)
 
 This is one route, as `abr show route netops.example/change.apply` prints it on gw-noc:
 
@@ -77,26 +76,11 @@ Requests need rules that packets don't. If a gateway loses the connection after 
 
 Five companies, each with a gateway and an agent or a client, as 12 containers. `inet` is a plain router in the middle, where I cut links, add delay and capture packets.
 
-```
-                 +------------------- inet, dns -------------------+
-                 |          |           |           |              |
-              gw-noc     gw-east     gw-west     gw-hub        gw-rogue
-                 |          |           |           |              |
-              noc-ops   agent-east  agent-west  agent-hub    agent-rogue
-```
+![The 12 containers: five companies with a gateway and an agent or a client each, the router inet, and dns](docs/img/lab.svg)
 
 These are the sessions, with the provider on top:
 
-```
-                          hub.example
-          ________________/  |   \   \_______________
-         /                   |    \                  \
-  noc.example      east.example  west.example    rogue.example
-    |     \_____________/                              |
-    |      lateral peers                               |
-    \__________________________________________________/
-                       lateral peers
-```
+![hub is the provider of rogue, noc, east and west, and noc has rogue and east as lateral peers](docs/img/sessions.svg)
 
 noc reaches east directly and over hub, and west only over hub. rogue is the partner that lies.
 
@@ -110,15 +94,15 @@ A partner breaks while noc sends requests:
 
 | ID | What breaks | Failed | Unknown | Good answers again after | Path then | Limit | Within it |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| F1 | Agent killed | 0 of 240 | 0 | 0.20 s (0.19 to 0.20) | hub west | 2 failed, 0.5 s | 5 of 5 |
-| F2 | Agent frozen | 1 (1 to 2) of 240 | 1 (1 to 2) | 1.26 s (1.25 to 1.31) | hub west | 3 s | 5 of 5 |
-| F3 | Gateway killed | 0 of 240 | 0 | 0.13 s | hub west | 2 failed, 0.5 s | 5 of 5 |
-| F4 | Gateway frozen | 1 of 240 | 1 | 2.29 s | hub west | 3 s | 5 of 5 |
-| F5 | Link between noc and east cut silently | 1 of 240 | 1 | 1.19 s | hub east | 5 failed, 3 s | 5 of 5 |
-| N2 | Nothing reaches gw-east, but it can still send | 1 (1 to 2) of 240 | 1 (1 to 2) | 2.30 s (2.30 to 2.35) | hub west | 4 s | 5 of 5 |
-| F6 | Drain, then stop the agent | 0 of 240 | 0 | 0.66 s | hub west | 0 failed | 5 of 5 |
-| F7 | Agent of a safe capability killed | 0 of 240 | 0 | 0.67 s | hub west | 0 failed | 5 of 5 |
-| F8 | Another path between two messages of a task | 2 of 119 | 2 | 1.24 s (1.24 to 1.25) | hub east | none | 5 of 5 |
+| F1 | Agent killed | 0 of 240 | 0 | 0.19 s (0.19 to 0.20) | hub west | 2 failed, 0.5 s | 7 of 7 |
+| F2 | Agent frozen | 1 (1 to 2) of 240 | 1 (1 to 2) | 1.25 s (1.25 to 1.31) | hub west | 3 s | 7 of 7 |
+| F3 | Gateway killed | 0 of 240 | 0 | 0.13 s | hub west | 2 failed, 0.5 s | 7 of 7 |
+| F4 | Gateway frozen | 1 of 240 | 1 | 2.29 s (2.28 to 2.29) | hub west | 3 s | 7 of 7 |
+| F5 | Link between noc and east cut silently | 1 of 240 | 1 | 1.19 s (1.18 to 1.19) | hub east | 5 failed, 3 s | 7 of 7 |
+| N2 | Nothing reaches gw-east, but it can still send | 1 (1 to 2) of 240 | 1 (1 to 2) | 2.30 s (2.30 to 2.35) | hub west | 4 s | 7 of 7 |
+| F6 | Drain, then stop the agent | 0 of 240 | 0 | 0.66 s | hub west | 0 failed | 7 of 7 |
+| F7 | Agent of a safe capability killed | 0 of 240 | 0 | 0.67 s | hub west | 0 failed | 7 of 7 |
+| F8 | Another path between two messages of a task | 2 of 119 | 2 | 1.24 s (1.24 to 1.25) | hub east | none | 7 of 7 |
 
 The agent of a partner dies, with routing and without it. B1 and B2 are emulated:
 
@@ -171,7 +155,7 @@ You need Linux and [uv](https://docs.astral.sh/uv/) 0.14.0. uv installs Python 3
 
 Without Docker, every gateway and agent is a process on a loopback address:
 
-```
+```bash
 git clone https://github.com/hanksqt/Agent-Border-Router.git
 cd Agent-Border-Router
 make setup tools-coredns lab-gen local-up
@@ -181,14 +165,14 @@ uv run abr noc send netops.example/change.apply "a change" --config run/local/no
 
 `show routes` lists every way that gw-noc knows, with `*>` in front of the best one. Now kill agent-east while 20 requests per second are on their way, and see how many fail:
 
-```
+```bash
 uv run abr lab scenario F1
 make local-down
 ```
 
 With Docker Engine and [containerlab](https://containerlab.dev) 0.83.0 you get the 12 containers from above and can cut links:
 
-```
+```bash
 make image lab-gen lab-up
 docker exec clab-abr-gw-noc python -P -m abr show routes
 uv run abr lab scenario F5 --backend clab

@@ -13,9 +13,9 @@ Every scenario ran at least 5 times in containers. A cell is the median of all i
 | Python | 3.14.11 |
 | Docker | 29.10.2 |
 | containerlab | 0.83.0 |
-| Commit | `977d624` |
-| Runs that count | 300 of 300 |
-| First and last run | `20261227T025838.995Z-clab-B1-1`, `20261227T042934.837Z-clab-C2-three-5` |
+| Commit | `27657ee`, `977d624`, `deffb14` |
+| Runs that count | 322 of 322 |
+| First and last run | `20261227T025838.995Z-clab-B1-1`, `20261227T052050.053Z-clab-N3-1` |
 
 ## A partner breaks
 
@@ -23,15 +23,15 @@ noc sends 20 requests per second for 12 s to a capability that east and west off
 
 | ID | What breaks | Failed | Unknown | Good answers again after | Path then | Limit | Within it |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| F1 | Agent killed | 0 of 240 | 0 | 0.20 s (0.19 to 0.20) | hub west | 2 failed, 0.5 s | 5 of 5 |
-| F2 | Agent frozen | 1 (1 to 2) of 240 | 1 (1 to 2) | 1.26 s (1.25 to 1.31) | hub west | 3 s | 5 of 5 |
-| F3 | Gateway killed | 0 of 240 | 0 | 0.13 s | hub west | 2 failed, 0.5 s | 5 of 5 |
-| F4 | Gateway frozen | 1 of 240 | 1 | 2.29 s | hub west | 3 s | 5 of 5 |
-| F5 | Link between noc and east cut silently | 1 of 240 | 1 | 1.19 s | hub east | 5 failed, 3 s | 5 of 5 |
-| N2 | Nothing reaches gw-east, but it can still send | 1 (1 to 2) of 240 | 1 (1 to 2) | 2.30 s (2.30 to 2.35) | hub west | 4 s | 5 of 5 |
-| F6 | Drain, then stop the agent | 0 of 240 | 0 | 0.66 s | hub west | 0 failed | 5 of 5 |
-| F7 | Agent of a safe capability killed | 0 of 240 | 0 | 0.67 s | hub west | 0 failed | 5 of 5 |
-| F8 | Another path between two messages of a task | 2 of 119 | 2 | 1.24 s (1.24 to 1.25) | hub east | none | 5 of 5 |
+| F1 | Agent killed | 0 of 240 | 0 | 0.19 s (0.19 to 0.20) | hub west | 2 failed, 0.5 s | 7 of 7 |
+| F2 | Agent frozen | 1 (1 to 2) of 240 | 1 (1 to 2) | 1.25 s (1.25 to 1.31) | hub west | 3 s | 7 of 7 |
+| F3 | Gateway killed | 0 of 240 | 0 | 0.13 s | hub west | 2 failed, 0.5 s | 7 of 7 |
+| F4 | Gateway frozen | 1 of 240 | 1 | 2.29 s (2.28 to 2.29) | hub west | 3 s | 7 of 7 |
+| F5 | Link between noc and east cut silently | 1 of 240 | 1 | 1.19 s (1.18 to 1.19) | hub east | 5 failed, 3 s | 7 of 7 |
+| N2 | Nothing reaches gw-east, but it can still send | 1 (1 to 2) of 240 | 1 (1 to 2) | 2.30 s (2.30 to 2.35) | hub west | 4 s | 7 of 7 |
+| F6 | Drain, then stop the agent | 0 of 240 | 0 | 0.66 s | hub west | 0 failed | 7 of 7 |
+| F7 | Agent of a safe capability killed | 0 of 240 | 0 | 0.67 s | hub west | 0 failed | 7 of 7 |
+| F8 | Another path between two messages of a task | 2 of 119 | 2 | 1.24 s (1.24 to 1.25) | hub east | none | 7 of 7 |
 
 - In F6 and F7 the agent works 0.5 s on each request. What F7 asks for may be done twice, so gw-noc asked another provider when it got no answer, for 10 requests.
 - F8 begins 10 tasks per second, and each has a second message 2 s after the first. Tasks that began before the cut stay with agent-east, now over hub: it answered 19 second messages, and agent-west 0.
@@ -40,8 +40,8 @@ Nothing breaks, but the line is bad for 60 s. N1 has 20 requests per second and 
 
 | ID | What is bad | Failed | Sessions lost | Median request takes longer by | Limit | Within it |
 | --- | --- | --- | --- | --- | --- | --- |
-| N1 | 10 ms more per direction | 0 of 1,260 | 0 | 20 ms | 0 failed, 0 lost, 0.06 s longer | 5 of 5 |
-| N3 | 20 percent loss at noc and east | 0 of 252 | 0 | 1 ms (0 to 2) | none | 5 of 5 |
+| N1 | 10 ms more per direction | 0 of 1,260 | 0 | 20 ms | 0 failed, 0 lost, 0.06 s longer | 7 of 7 |
+| N3 | 20 percent loss at noc and east | 0 (0 to 1) of 252 | 0 (0 to 1) | 1 ms (0 to 2) | none | 7 of 7 |
 
 The same faults while nobody asks for anything. Only probes and keepalives can notice them:
 
@@ -105,7 +105,7 @@ In D1 and D2 gw-east is killed while agent-east works 0.5 s on each change. In D
 - D2: gw-east is back after 2 s, and the client asks through it what became of the changes. An answer only counts as settled if the log of the agent says the same.
 - D3-no-limit: when the link came back, TCP delivered requests that the client had long given up. The last one began 26.6 s (26.4 to 26.6) after it was sent.
 - D3 and D3-no-limit: how many outcomes are unknown depends on how many connections to gw-east were open when the link was cut. A new connection does not get through, so nothing was sent on it, and gw-noc tries hub.
-- In the other 284 runs with changes, 0 ran twice and 0 began too late.
+- In the other 304 runs with changes, 0 ran twice and 0 began too late.
 
 ## What it costs
 
