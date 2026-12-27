@@ -13,9 +13,9 @@ Every scenario ran at least 5 times in containers. A cell is the median of all i
 | Python | 3.14.11 |
 | Docker | 29.10.2 |
 | containerlab | 0.83.0 |
-| Commit | `83f3b0e` |
-| Runs that count | 290 of 290 |
-| First and last run | `20261226T184056.007Z-clab-F1-1`, `20261226T201254.104Z-clab-C2-three-5` |
+| Commit | `977d624` |
+| Runs that count | 300 of 300 |
+| First and last run | `20261227T025838.995Z-clab-B1-1`, `20261227T042934.837Z-clab-C2-three-5` |
 
 ## A partner breaks
 
@@ -23,15 +23,15 @@ noc sends 20 requests per second for 12 s to a capability that east and west off
 
 | ID | What breaks | Failed | Unknown | Good answers again after | Path then | Limit | Within it |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| F1 | Agent killed | 0 of 240 | 0 | 0.19 s (0.19 to 0.20) | hub west | 2 failed, 0.5 s | 5 of 5 |
-| F2 | Agent frozen | 2 (1 to 2) of 240 | 2 (1 to 2) | 1.30 s (1.27 to 1.31) | hub west | 3 s | 5 of 5 |
+| F1 | Agent killed | 0 of 240 | 0 | 0.20 s (0.19 to 0.20) | hub west | 2 failed, 0.5 s | 5 of 5 |
+| F2 | Agent frozen | 1 (1 to 2) of 240 | 1 (1 to 2) | 1.26 s (1.25 to 1.31) | hub west | 3 s | 5 of 5 |
 | F3 | Gateway killed | 0 of 240 | 0 | 0.13 s | hub west | 2 failed, 0.5 s | 5 of 5 |
 | F4 | Gateway frozen | 1 of 240 | 1 | 2.29 s | hub west | 3 s | 5 of 5 |
-| F5 | Link between noc and east cut silently | 1 (1 to 2) of 240 | 1 (1 to 2) | 1.19 s (1.19 to 1.24) | hub east | 5 failed, 3 s | 5 of 5 |
-| N2 | Nothing reaches gw-east, but it can still send | 1 of 240 | 1 | 2.30 s | hub west | 4 s | 5 of 5 |
-| F6 | Drain, then stop the agent | 0 of 240 | 0 | 0.66 s (0.66 to 0.67) | hub west | 0 failed | 5 of 5 |
-| F7 | Agent of a safe capability killed | 0 of 240 | 0 | 0.67 s (0.66 to 0.67) | hub west | 0 failed | 5 of 5 |
-| F8 | Another path between two messages of a task | 2 of 119 | 2 | 1.24 s | hub east | none | 5 of 5 |
+| F5 | Link between noc and east cut silently | 1 of 240 | 1 | 1.19 s | hub east | 5 failed, 3 s | 5 of 5 |
+| N2 | Nothing reaches gw-east, but it can still send | 1 (1 to 2) of 240 | 1 (1 to 2) | 2.30 s (2.30 to 2.35) | hub west | 4 s | 5 of 5 |
+| F6 | Drain, then stop the agent | 0 of 240 | 0 | 0.66 s | hub west | 0 failed | 5 of 5 |
+| F7 | Agent of a safe capability killed | 0 of 240 | 0 | 0.67 s | hub west | 0 failed | 5 of 5 |
+| F8 | Another path between two messages of a task | 2 of 119 | 2 | 1.24 s (1.24 to 1.25) | hub east | none | 5 of 5 |
 
 - In F6 and F7 the agent works 0.5 s on each request. What F7 asks for may be done twice, so gw-noc asked another provider when it got no answer, for 10 requests.
 - F8 begins 10 tasks per second, and each has a second message 2 s after the first. Tasks that began before the cut stay with agent-east, now over hub: it answered 19 second messages, and agent-west 0.
@@ -41,17 +41,17 @@ Nothing breaks, but the line is bad for 60 s. N1 has 20 requests per second and 
 | ID | What is bad | Failed | Sessions lost | Median request takes longer by | Limit | Within it |
 | --- | --- | --- | --- | --- | --- | --- |
 | N1 | 10 ms more per direction | 0 of 1,260 | 0 | 20 ms | 0 failed, 0 lost, 0.06 s longer | 5 of 5 |
-| N3 | 20 percent loss at noc and east | 0 (0 to 5) of 252 | 0 (0 to 1) | 2 ms (0 to 3) | none | 5 of 5 |
+| N3 | 20 percent loss at noc and east | 0 of 252 | 0 | 1 ms (0 to 2) | none | 5 of 5 |
 
 The same faults while nobody asks for anything. Only probes and keepalives can notice them:
 
 | ID | What breaks | Route changed after | Limit | Within it |
 | --- | --- | --- | --- | --- |
-| F1-idle | Agent killed, no requests | 2.91 s (2.50 to 3.05) | 3.5 s | 5 of 5 |
-| F2-idle | Agent frozen, no requests | 3.29 s (3.26 to 3.48) | 4.5 s | 5 of 5 |
+| F1-idle | Agent killed, no requests | 2.65 s (2.29 to 3.06) | 3.5 s | 5 of 5 |
+| F2-idle | Agent frozen, no requests | 3.52 s (3.43 to 3.61) | 4.5 s | 5 of 5 |
 | F3-idle | Gateway killed, no requests | 0.09 s | 0.5 s | 5 of 5 |
-| F4-idle | Gateway frozen, no requests | 2.96 s (2.10 to 3.07) | 3.5 s | 5 of 5 |
-| F5-idle | Link between noc and east cut silently, no requests | 2.99 s (2.09 to 3.01) | 3.5 s | 5 of 5 |
+| F4-idle | Gateway frozen, no requests | 2.97 s (2.96 to 3.04) | 3.5 s | 5 of 5 |
+| F5-idle | Link between noc and east cut silently, no requests | 3.03 s (2.08 to 3.06) | 3.5 s | 5 of 5 |
 
 ## With and without routing
 
@@ -61,8 +61,8 @@ agent-east is killed as in F1, and this time the requests go on for 45 s.
 
 | ID | What happens | Failed | Good answers again after | Limit | Within it |
 | --- | --- | --- | --- | --- | --- |
-| B0 | Agent killed, with ABRP | 0 of 900 | 0.19 s (0.18 to 0.22) | 2 failed, 0.5 s | 5 of 5 |
-| B1 | Agent killed, with a fixed partner | 838 of 900 | never | 0 answered again | 5 of 5 |
+| B0 | Agent killed, with ABRP | 0 of 900 | 0.19 s (0.19 to 0.20) | 2 failed, 0.5 s | 6 of 6 |
+| B1 | Agent killed, with a fixed partner | 838 of 900 | never | 0 answered again | 6 of 6 |
 | B2 | Agent killed, with a directory entry kept for 30 s | 531 of 900 | 27.05 s (27.05 to 27.06) | 32 s | 5 of 5 |
 
 B1 and B2 are emulated, they are no measurements of a product. The gateways are the same, but all ABRP sessions are closed, and gw-noc gets the next hop from somewhere else. B1 stands for a fixed URL. B2 stands for a directory whose operator takes the dead provider out 1 s after the fault. gw-noc reads it with the first request, 3 s before the fault, and keeps the answer for 30 s, so the outage depends on how old that answer is. A client that tries the second provider of the list by itself would do better than B2.
@@ -84,7 +84,7 @@ rogue is a partner of noc and hub, and wants the requests of noc. Each run has 1
 
 | ID | Question | Answer | Within the limits |
 | --- | --- | --- | --- |
-| H4 | hub keeps to itself that a route is gone. How long does noc believe in it? | 56.29 s (55.85 to 56.60), limit 62 s | 5 of 5 |
+| H4 | hub keeps to itself that a route is gone. How long does noc believe in it? | 56.34 s (56.00 to 56.57), limit 62 s | 5 of 5 |
 | H5 | hub checks nothing and believes rogue. How many requests does rogue get? | 0. If hub chooses again as an IP router does, 100 | 10 of 10 |
 | H6 | noc checks no signature, but takes only names of rogue from rogue. How many requests does H1 get? | 0, `policy_denied` | 5 of 5 |
 | H7 | hub changes the card of the agent on its way. How many requests are sent? | 0, `CARD_DIGEST_MISMATCH` | 5 of 5 |
@@ -98,14 +98,14 @@ In D1 and D2 gw-east is killed while agent-east works 0.5 s on each change. In D
 | D1-naive | Gateway killed, and everything is tried again | 0 | 0 | 10 | 0 | 0 | 5 of 5 |
 | D1 | Gateway killed | 10 | 0 | 0 | 0 | 0 | 5 of 5 |
 | D2 | Gateway killed and back after 2 s, and the client asks | 10 | 10 | 0 | 0 | 0 | 5 of 5 |
-| D3-no-limit | Link cut for 14 s, and requests have no start limit | 11 | 0 | 0 | 10 | 0 | 5 of 5 |
-| D3 | Link cut for 14 s | 2 | 0 | 0 | 0 | 1 | 5 of 5 |
+| D3-no-limit | Link cut for 14 s, and requests have no start limit | 11 (2 to 11) | 0 | 0 | 10 (1 to 10) | 0 | 6 of 6 |
+| D3 | Link cut for 14 s | 2 (2 to 3) | 0 | 0 | 0 | 1 (1 to 2) | 6 of 6 |
 
 - D1-naive: gw-noc had no answer and sent the change again, so agent-west did what agent-east had already begun.
-- D2: gw-east is back after 2 s, and the client asks through it what became of the changes.
-- D3-no-limit: when the link came back, TCP delivered requests that the client had long given up. The last one began 26.6 s (26.6 to 26.7) after it was sent.
+- D2: gw-east is back after 2 s, and the client asks through it what became of the changes. An answer only counts as settled if the log of the agent says the same.
+- D3-no-limit: when the link came back, TCP delivered requests that the client had long given up. The last one began 26.6 s (26.4 to 26.6) after it was sent.
 - D3 and D3-no-limit: how many outcomes are unknown depends on how many connections to gw-east were open when the link was cut. A new connection does not get through, so nothing was sent on it, and gw-noc tries hub.
-- In the other 275 runs with changes, 0 ran twice and 0 began too late.
+- In the other 284 runs with changes, 0 ran twice and 0 began too late.
 
 ## What it costs
 
@@ -113,15 +113,15 @@ east and west announce 1,000 more capabilities at the same moment:
 
 | ID | All at gw-noc after | Sessions lost | Memory of gw-hub | CPU of gw-hub afterwards | Limit | Within it |
 | --- | --- | --- | --- | --- | --- | --- |
-| C1 | 0.69 s (0.65 to 0.76) | 0 | 89 MiB (85 to 91) | 5.1 percent of a core (5.0 to 5.3) | 30 s, 0 lost, 0 failed | 5 of 5 |
+| C1 | 0.73 s (0.63 to 0.80) | 0 | 90 MiB (86 to 91) | 5.2 percent of a core (5.1 to 5.6) | 30 s, 0 lost, 0 failed | 5 of 5 |
 
 300 requests that need no work, 20 per second:
 
 | ID | Which way | Median | 99th percentile | Within the limits |
 | --- | --- | --- | --- | --- |
-| C2-straight | Straight to the agent | 3.2 ms (3.1 to 3.3) | 4.8 ms (4.7 to 6.1) | 5 of 5 |
-| C2-two | Through two gateways | 6.6 ms (6.5 to 6.7) | 8.2 ms (8.0 to 9.1) | 5 of 5 |
-| C2-three | Through three gateways | 8.2 ms (8.2 to 9.1) | 9.6 ms (9.4 to 20.1) | 5 of 5 |
+| C2-straight | Straight to the agent | 3.2 ms (3.1 to 3.2) | 5.2 ms (4.8 to 5.5) | 5 of 5 |
+| C2-two | Through two gateways | 6.7 ms (6.7 to 6.8) | 8.4 ms (7.9 to 9.3) | 5 of 5 |
+| C2-three | Through three gateways | 8.3 ms (8.3 to 8.4) | 9.7 ms (9.7 to 10.0) | 5 of 5 |
 
 ## What these numbers do not say
 
